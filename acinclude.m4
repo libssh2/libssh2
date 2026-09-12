@@ -209,7 +209,7 @@ AC_DEFUN([CURL_CC_DEBUG_OPTS],
 [
   if test "z$CLANG" = "z"; then
     CURL_CHECK_COMPILER_CLANG
-    if test "z$compiler_id" = "zCLANG"; then
+    if test "$compiler_id" = "CLANG"; then
       CLANG="yes"
     else
       CLANG="no"
@@ -1132,7 +1132,6 @@ dnl --enable-werror or --disable-werror, and set
 dnl shell variable want_werror as appropriate.
 
 AC_DEFUN([LIBSSH2_CHECK_OPTION_WERROR], [
-  AC_BEFORE([$0],[LIBSSH2_CHECK_COMPILER])
   AC_MSG_CHECKING([whether to enable compiler warnings as errors])
   OPT_COMPILER_WERROR="default"
   AC_ARG_ENABLE(werror,

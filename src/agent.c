@@ -1125,10 +1125,12 @@ LIBSSH2_AGENT *libssh2_agent_init(LIBSSH2_SESSION *session)
  */
 int libssh2_agent_connect(LIBSSH2_AGENT *agent)
 {
-    int i, rc = LIBSSH2_ERROR_METHOD_NOT_SUPPORTED;
+    int i, rc;
 
     if(!agent)
         return LIBSSH2_ERROR_BAD_USE;
+
+    rc = LIBSSH2_ERROR_METHOD_NOT_SUPPORTED;
 
     for(i = 0; agent_supported_backends[i].name; i++) {
         agent->ops = agent_supported_backends[i].ops;

@@ -2494,7 +2494,7 @@ int ssh2_channel_close(LIBSSH2_CHANNEL *channel)
             ssh2_err(session, rc, "Unable to send close-channel request, "
                      "but closing anyway");
             /* skip waiting for the response and fall through to
-               SSH2_CHANNEL_CLOSE below */
+               SSH2_CHANNEL_CLOSE() below */
         }
         else
             channel->close_state = ssh2_NB_state_sent;

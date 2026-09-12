@@ -2702,7 +2702,7 @@ static int ossl_ecdsa_openssh_priv_to_pubkey(LIBSSH2_SESSION *session,
     bn_exponent = BN_new();
     if(!bn_exponent) {
         rc = ssh2_err(session, LIBSSH2_ERROR_ALLOC,
-                  "Unable to allocate memory for private key data");
+                      "Unable to allocate memory for private key data");
         goto fail;
     }
 

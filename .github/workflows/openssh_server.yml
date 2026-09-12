@@ -77,14 +77,13 @@ jobs:
         id: meta
         with:
           images: ghcr.io/${{ github.repository_owner }}/ci_tests_openssh_server
-          tags: |
-            type=raw,value=${{ steps.hash.outputs.hash }}
+          tags: type=raw,value=${{ steps.hash.outputs.hash }}
 
       - name: 'docker login (ghcr.io)'
         if: ${{ steps.poll.outcome == 'failure' }}
         env:
           GH_TOKEN: '${{ secrets.GITHUB_TOKEN }}'
-        run: echo "${GH_TOKEN}" | docker login -u "${GITHUB_REPOSITORY_OWNER}" --password-stdin ghcr.io
+        run: echo "${GH_TOKEN}" | docker login --username "${GITHUB_REPOSITORY_OWNER}" --password-stdin ghcr.io
 
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         if: ${{ steps.poll.outcome == 'failure' }}
