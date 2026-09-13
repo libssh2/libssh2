@@ -77,8 +77,7 @@ jobs:
         id: meta
         with:
           images: ghcr.io/${{ github.repository_owner }}/ci_tests_openssh_server
-          tags: |
-            type=raw,value=${{ steps.hash.outputs.hash }}
+          tags: type=raw,value=${{ steps.hash.outputs.hash }}
 
       - name: 'docker login (ghcr.io)'
         if: ${{ steps.poll.outcome == 'failure' }}
