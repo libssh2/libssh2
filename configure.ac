@@ -90,7 +90,7 @@ case $host in
 esac
 
 libssh2_cv_winuwp='no'
-if test "x$have_windows_h" = "xyes"; then
+if test "$have_windows_h" = "yes"; then
   case "$CPPFLAGS" in
     *-DWINSTORECOMPAT*) libssh2_cv_winuwp='yes';;
   esac
@@ -302,7 +302,7 @@ AC_ARG_ENABLE([deprecated],
 
 dnl build with Windows Unicode?
 want_winuni="no"
-if test "x$have_windows_h" = "xyes"; then
+if test "$have_windows_h" = "yes"; then
   if test "$libssh2_cv_winuwp" = "yes"; then
     want_winuni="yes"
   else
@@ -396,7 +396,7 @@ case $host in
     ;;
 esac
 
-if test "x$have_windows_h" != "xyes"; then
+if test "$have_windows_h" != "yes"; then
 
   dnl Check for memset_s()
   libssh2_cv_func_memset_s="no"
@@ -456,7 +456,7 @@ if test $missing_required_deps = 1; then
 fi
 
 AM_CONDITIONAL([HAVE_WINDRES],
-  [test "x$have_windows_h" = "xyes" && test "x${enable_shared}" = "xyes" && test -n "${RC}"])
+  [test "$have_windows_h" = "yes" && test "x${enable_shared}" = "xyes" && test -n "${RC}"])
 
 AM_CONDITIONAL([HAVE_LIB_STATIC], [test "x$enable_static" != "xno"])
 
