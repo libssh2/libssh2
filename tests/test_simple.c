@@ -1028,7 +1028,6 @@ int main(int argc, char *argv[])
 #if LIBSSH2_MD5_PEM && LIBSSH2_AES_CBC
     rc |= test_ssh2_pem_parse_bad_padding();
 #endif
-
     rc |= test_transport_empty_payload();
 
     libssh2_session_free(session);
