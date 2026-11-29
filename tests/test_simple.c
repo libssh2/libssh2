@@ -1604,6 +1604,251 @@ static int test_userauth_bounds(void)
     return err > 0;
 }
 
+static int queue_sftp_packet(LIBSSH2_SESSION *session, LIBSSH2_SFTP *sftp,
+                             uint32_t req_id, const unsigned char *payload,
+                             size_t len)
+{
+    struct sftp_packet *packet;
+
+    packet = SSH2_CALLOC(session, sizeof(*packet));
+    if(!packet)
+        return 1;
+    packet->data = SSH2_ALLOC(session, len);
+    if(!packet->data) {
+        SSH2_FREE(session, packet);
+        return 1;
+    }
+    memcpy(packet->data, payload, len);
+    packet->data_len = len;
+    packet->request_id = req_id;
+    ssh2_list_add(&sftp->packets, &packet->node);
+    return 0;
+}
+
+static int test_sftp_bounds(LIBSSH2_SESSION *session)
+{
+    /* Truncated SSH_FXP_STATUS (only 7 bytes, needs 9) */
+    static const unsigned char short_status[] = {
+        101, 0, 0, 0, 1, 0, 0
+    };
+    /* Truncated SSH_FXP_HANDLE (only 7 bytes, needs 9+) */
+    static const unsigned char short_handle[] = {
+        102, 0, 0, 0, 4, 0, 0
+    };
+    /* Truncated SSH_FXP_EXTENDED_REPLY for statvfs (only 20 bytes) */
+    static const unsigned char short_statvfs[] = {
+        201, 0, 0, 0, 2,
+        0, 0, 0, 0, 0, 0, 0, 1,
+        0, 0, 0, 0, 0, 0, 0
+    };
+    /* sftp_readdir entry payloads: bad fname, bad lentry, and valid entry */
+    static const unsigned char dir_bad_fname[] = { 0, 0, 0, 20, 'a' };
+    static const unsigned char dir_bad_lentry[] = {
+        0, 0, 0, 1, 'a', 0, 0, 0, 20, 'b'
+    };
+    static const unsigned char dir_good[] = {
+        0, 0, 0, 3, 'f', 'o', 'o',
+        0, 0, 0, 3, 'b', 'a', 'r',
+        0, 0, 0, 0
+    };
+    unsigned char good_statvfs[93];
+    LIBSSH2_SFTP_STATVFS st, sentinel;
+    LIBSSH2_SFTP_ATTRIBUTES attrs;
+    LIBSSH2_SFTP_HANDLE *dirh;
+    LIBSSH2_SFTP_HANDLE *openh;
+    LIBSSH2_CHANNEL *channel;
+    LIBSSH2_SFTP *sftp;
+    struct sftp_packet *packet;
+    char fname[16], lentry[16];
+    int socket_state = session->socket_state;
+    int rc;
+    int err = 0;
+    size_t i;
+
+    channel = SSH2_CALLOC(session, sizeof(*channel));
+    sftp = SSH2_CALLOC(session, sizeof(*sftp));
+    dirh = SSH2_CALLOC(session, sizeof(*dirh));
+    if(!channel || !sftp || !dirh) {
+        SSH2_FREE(session, dirh);
+        SSH2_FREE(session, sftp);
+        SSH2_FREE(session, channel);
+        return 1;
+    }
+    channel->session = session;
+    sftp->channel = channel;
+    sftp->version = 3;
+    ssh2_list_init(&sftp->packets);
+    dirh->sftp = sftp;
+    dirh->handle_type = LIBSSH2_SFTP_HANDLE_DIR;
+    session->socket_state = SSH2_SOCKET_CONNECTED;
+
+    /* 1. Truncated STATUS in rmdir must fail closed */
+    sftp->rmdir_state = ssh2_NB_state_sent;
+    sftp->rmdir_request_id = 1;
+    if(queue_sftp_packet(session, sftp, 1, short_status, sizeof(short_status)))
+        err++;
+    else {
+        rc = libssh2_sftp_rmdir_ex(sftp, "/x", 2);
+        if(rc != LIBSSH2_ERROR_SFTP_PROTOCOL) {
+            fprintf(stderr, "sftp short status: rc=%d (want %d)\n",
+                    rc, LIBSSH2_ERROR_SFTP_PROTOCOL);
+            err++;
+        }
+    }
+
+    /* 2. Truncated statvfs must fail closed without mutating *st */
+    memset(&sentinel, 0xA5, sizeof(sentinel));
+    st = sentinel;
+    sftp->statvfs_state = ssh2_NB_state_sent;
+    sftp->statvfs_request_id = 2;
+    if(queue_sftp_packet(session, sftp, 2, short_statvfs,
+                         sizeof(short_statvfs)))
+        err++;
+    else {
+        rc = libssh2_sftp_statvfs(sftp, "/", 1, &st);
+        if(rc != LIBSSH2_ERROR_SFTP_PROTOCOL ||
+           memcmp(&st, &sentinel, sizeof(st))) {
+            fprintf(stderr, "sftp short statvfs: rc=%d (want %d)\n",
+                    rc, LIBSSH2_ERROR_SFTP_PROTOCOL);
+            err++;
+        }
+    }
+
+    /* 3. Valid 93-byte statvfs and fstatvfs + short STATUS in fstatvfs */
+    memset(good_statvfs, 0, sizeof(good_statvfs));
+    good_statvfs[0] = 201; /* SSH_FXP_EXTENDED_REPLY */
+    ssh2_htonu32(good_statvfs + 1, 3);
+    for(i = 0; i < 11; i++) {
+        unsigned char *p = good_statvfs + 5 + i * 8;
+        libssh2_uint64_t val = (i == 9) ? 3 : (libssh2_uint64_t)(i + 10);
+        ssh2_store_u64(&p, val);
+    }
+    sftp->statvfs_state = ssh2_NB_state_sent;
+    sftp->statvfs_request_id = 3;
+    memset(&st, 0, sizeof(st));
+    if(queue_sftp_packet(session, sftp, 3, good_statvfs, sizeof(good_statvfs)))
+        err++;
+    else {
+        rc = libssh2_sftp_statvfs(sftp, "/", 1, &st);
+        if(rc || st.f_bsize != 10 || st.f_frsize != 11 || st.f_blocks != 12 ||
+           st.f_namemax != 20 ||
+           st.f_flag != (LIBSSH2_SFTP_ST_RDONLY | LIBSSH2_SFTP_ST_NOSUID)) {
+            fprintf(stderr, "sftp valid statvfs: rc=%d bsize=%lu\n",
+                    rc, (unsigned long)st.f_bsize);
+            err++;
+        }
+    }
+
+    sftp->fstatvfs_state = ssh2_NB_state_sent;
+    sftp->fstatvfs_request_id = 1;
+    if(queue_sftp_packet(session, sftp, 1, short_status, sizeof(short_status)))
+        err++;
+    else {
+        rc = libssh2_sftp_fstatvfs(dirh, &st);
+        if(rc != LIBSSH2_ERROR_SFTP_PROTOCOL) {
+            fprintf(stderr, "sftp fstatvfs short status: rc=%d\n", rc);
+            err++;
+        }
+    }
+
+    sftp->fstatvfs_state = ssh2_NB_state_sent;
+    sftp->fstatvfs_request_id = 3;
+    memset(&st, 0, sizeof(st));
+    if(queue_sftp_packet(session, sftp, 3, good_statvfs, sizeof(good_statvfs)))
+        err++;
+    else {
+        rc = libssh2_sftp_fstatvfs(dirh, &st);
+        if(rc || st.f_bsize != 10 || st.f_namemax != 20) {
+            fprintf(stderr, "sftp valid fstatvfs: rc=%d\n", rc);
+            err++;
+        }
+    }
+
+    /* 4. Truncated FXP_HANDLE in sftp_open */
+    sftp->open_state = ssh2_NB_state_sent;
+    sftp->open_request_id = 4;
+    if(queue_sftp_packet(session, sftp, 4, short_handle, sizeof(short_handle)))
+        err++;
+    else {
+        openh = libssh2_sftp_open_ex(sftp, "/f", 2, 0, 0,
+                                     LIBSSH2_SFTP_OPENFILE);
+        if(openh ||
+           libssh2_session_last_errno(session) !=
+               LIBSSH2_ERROR_SFTP_PROTOCOL) {
+            fprintf(stderr, "sftp short handle: err=%d\n",
+                    libssh2_session_last_errno(session));
+            err++;
+        }
+        sftp->open_state = ssh2_NB_state_idle;
+    }
+
+    /* 5. sftp_readdir name/longentry truncation and valid entry */
+    dirh->u.dir.names_left = 1;
+    dirh->u.dir.names_packet = SSH2_ALLOC(session, sizeof(dir_bad_fname));
+    if(!dirh->u.dir.names_packet)
+        err++;
+    else {
+        memcpy(dirh->u.dir.names_packet, dir_bad_fname, sizeof(dir_bad_fname));
+        dirh->u.dir.next_name = (char *)dirh->u.dir.names_packet;
+        dirh->u.dir.names_packet_len = sizeof(dir_bad_fname);
+        rc = libssh2_sftp_readdir_ex(dirh, fname, sizeof(fname),
+                                     lentry, sizeof(lentry), &attrs);
+        if(rc != LIBSSH2_ERROR_PROTO) {
+            fprintf(stderr, "sftp readdir bad fname: rc=%d\n", rc);
+            err++;
+        }
+    }
+
+    dirh->u.dir.names_left = 1;
+    dirh->u.dir.names_packet = SSH2_ALLOC(session, sizeof(dir_bad_lentry));
+    if(!dirh->u.dir.names_packet)
+        err++;
+    else {
+        memcpy(dirh->u.dir.names_packet, dir_bad_lentry,
+               sizeof(dir_bad_lentry));
+        dirh->u.dir.next_name = (char *)dirh->u.dir.names_packet;
+        dirh->u.dir.names_packet_len = sizeof(dir_bad_lentry);
+        rc = libssh2_sftp_readdir_ex(dirh, fname, sizeof(fname),
+                                     lentry, sizeof(lentry), &attrs);
+        if(rc != LIBSSH2_ERROR_PROTO) {
+            fprintf(stderr, "sftp readdir bad lentry: rc=%d\n", rc);
+            err++;
+        }
+    }
+
+    dirh->u.dir.names_left = 1;
+    dirh->u.dir.names_packet = SSH2_ALLOC(session, sizeof(dir_good));
+    if(!dirh->u.dir.names_packet)
+        err++;
+    else {
+        memcpy(dirh->u.dir.names_packet, dir_good, sizeof(dir_good));
+        dirh->u.dir.next_name = (char *)dirh->u.dir.names_packet;
+        dirh->u.dir.names_packet_len = sizeof(dir_good);
+        rc = libssh2_sftp_readdir_ex(dirh, fname, sizeof(fname),
+                                     lentry, sizeof(lentry), &attrs);
+        if(rc != 3 || strcmp(fname, "foo") || strcmp(lentry, "bar")) {
+            fprintf(stderr, "sftp readdir good: rc=%d fn=%s le=%s\n",
+                    rc, fname, lentry);
+            err++;
+        }
+    }
+
+    session->socket_state = socket_state;
+    for(;;) {
+        packet = ssh2_list_first(&sftp->packets);
+        if(!packet)
+            break;
+        ssh2_list_remove(&packet->node);
+        SSH2_FREE(session, packet->data);
+        SSH2_FREE(session, packet);
+    }
+    SSH2_FREE(session, dirh);
+    SSH2_FREE(session, sftp);
+    SSH2_FREE(session, channel);
+
+    return err > 0;
+}
+
 int main(int argc, char *argv[])
 {
     LIBSSH2_SESSION *session;
@@ -1643,6 +1888,7 @@ int main(int argc, char *argv[])
     rc |= test_packet_add_bounds();
     rc |= test_publickey_bounds();
     rc |= test_userauth_bounds();
+    rc |= test_sftp_bounds(session);
 
     libssh2_session_free(session);
 
