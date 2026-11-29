@@ -768,6 +768,140 @@ static int test_transport_empty_payload(void)
     return err > 0;
 }
 
+static int test_ssh2_string_buf(void)
+{
+    unsigned char raw[] = {
+        0x42,
+        0x00, 0x7f,
+        0x01, 0x02, 0x03, 0x04,
+        0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88,
+        0x00, 0x00, 0x00, 0x03, 'a', 'b', 'c',
+        0x00, 0x00, 0x00, 0x02, 'o', 'k',
+        0xAA, 0xBB
+    };
+    unsigned char bad_len_max[] = { 0xff, 0xff, 0xff, 0xff, 'x' };
+    unsigned char bad_len_over[] = { 0x00, 0x00, 0x00, 0x02, 'x' };
+    struct string_buf buf;
+    unsigned char b = 0;
+    uint32_t u32 = 0;
+    libssh2_uint64_t u64 = 0;
+    libssh2_uint64_t expected_u64;
+    unsigned char *ptr = NULL;
+    char *cptr = NULL;
+    size_t len = 0;
+    int err = 0;
+
+    /* NULL buffer and NULL data checks */
+    if(ssh2_check_length(NULL, 0) || ssh2_check_length(NULL, 1) ||
+       !ssh2_eob(NULL) || ssh2_string_buf_left(NULL)) {
+        fprintf(stderr, "string_buf: NULL buf check failed\n");
+        err++;
+    }
+
+    ssh2_string_buf_init(&buf, NULL, 10);
+    if(buf.len || ssh2_string_buf_left(&buf) || !ssh2_eob(&buf) ||
+       !ssh2_check_length(&buf, 0) || ssh2_check_length(&buf, 1) ||
+       !ssh2_get_byte(&buf, &b) || !ssh2_get_boolean(&buf, &b) ||
+       !ssh2_get_u32(&buf, &u32) || !ssh2_skip_bytes(&buf, 1) ||
+       ssh2_skip_bytes(&buf, 0)) {
+        fprintf(stderr, "string_buf: NULL data check failed\n");
+        err++;
+    }
+
+    /* Zero-length non-NULL buffer */
+    ssh2_string_buf_init(&buf, raw, 0);
+    if(ssh2_string_buf_left(&buf) || !ssh2_eob(&buf) ||
+       !ssh2_check_length(&buf, 0) || ssh2_check_length(&buf, 1) ||
+       ssh2_skip_bytes(&buf, 0) || !ssh2_skip_bytes(&buf, 1)) {
+        fprintf(stderr, "string_buf: zero-len check failed\n");
+        err++;
+    }
+
+    /* Out-of-range cursor defense (within raw allocation, past buf.len) */
+    ssh2_string_buf_init(&buf, raw, 4);
+    buf.dataptr = raw + 5;
+    if(ssh2_string_buf_left(&buf) || !ssh2_eob(&buf) ||
+       ssh2_check_length(&buf, 0) || ssh2_check_length(&buf, 1) ||
+       !ssh2_skip_bytes(&buf, 0)) {
+        fprintf(stderr, "string_buf: over-end cursor check failed\n");
+        err++;
+    }
+
+    /* Normal sequential reads and wraparound/truncation checks */
+    ssh2_string_buf_init(&buf, raw, sizeof(raw));
+    if(ssh2_string_buf_left(&buf) != sizeof(raw) || ssh2_eob(&buf) ||
+       ssh2_check_length(&buf, SIZE_MAX) ||
+       ssh2_check_length(&buf, sizeof(raw) + 1) ||
+       !ssh2_check_length(&buf, sizeof(raw))) {
+        fprintf(stderr, "string_buf: initial bounds check failed\n");
+        err++;
+    }
+
+    if(ssh2_get_byte(&buf, &b) || b != 0x42) {
+        fprintf(stderr, "string_buf: get_byte failed\n");
+        err++;
+    }
+
+    if(ssh2_get_boolean(&buf, &b) || b ||
+       ssh2_get_boolean(&buf, &b) || b != 1) {
+        fprintf(stderr, "string_buf: get_boolean failed\n");
+        err++;
+    }
+
+    if(ssh2_get_u32(&buf, &u32) || u32 != 0x01020304U) {
+        fprintf(stderr, "string_buf: get_u32 failed\n");
+        err++;
+    }
+
+    expected_u64 = (libssh2_uint64_t)0x11223344U << 32;
+    expected_u64 |= 0x55667788U;
+    if(ssh2_get_u64(&buf, &u64) || u64 != expected_u64) {
+        fprintf(stderr, "string_buf: get_u64 failed\n");
+        err++;
+    }
+
+    if(ssh2_get_string(&buf, &ptr, &len) || len != 3 ||
+       memcmp(ptr, "abc", 3)) {
+        fprintf(stderr, "string_buf: get_string failed\n");
+        err++;
+    }
+
+    if(ssh2_match_string(&buf, "ok")) {
+        fprintf(stderr, "string_buf: match_string failed\n");
+        err++;
+    }
+
+    /* Truncated read must fail and leave cursor unchanged */
+    ptr = buf.dataptr;
+    if(!ssh2_get_u32(&buf, &u32) || buf.dataptr != ptr ||
+       !ssh2_skip_bytes(&buf, 3)) {
+        fprintf(stderr, "string_buf: truncated read check failed\n");
+        err++;
+    }
+
+    if(ssh2_skip_bytes(&buf, 2) || !ssh2_eob(&buf) ||
+       ssh2_string_buf_left(&buf) || !ssh2_get_boolean(&buf, &b)) {
+        fprintf(stderr, "string_buf: final skip/eob failed\n");
+        err++;
+    }
+
+    /* Declared string length exceeding remaining bytes */
+    ssh2_string_buf_init(&buf, bad_len_max, sizeof(bad_len_max));
+    if(!ssh2_get_string(&buf, &ptr, &len) ||
+       !ssh2_match_string(&buf, "x")) {
+        fprintf(stderr, "string_buf: 0xFFFFFFFF length check failed\n");
+        err++;
+    }
+
+    ssh2_string_buf_init(&buf, bad_len_over, sizeof(bad_len_over));
+    if(!ssh2_get_chars(&buf, &cptr, &len)) {
+        fprintf(stderr, "string_buf: remaining+1 length check failed\n");
+        err++;
+    }
+
+    return err > 0;
+}
+
 int main(int argc, char *argv[])
 {
     LIBSSH2_SESSION *session;
@@ -803,6 +937,7 @@ int main(int argc, char *argv[])
 #endif
 
     rc |= test_transport_empty_payload();
+    rc |= test_ssh2_string_buf();
 
     libssh2_session_free(session);
 
