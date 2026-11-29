@@ -1411,6 +1411,199 @@ static int test_publickey_bounds(void)
     return err > 0;
 }
 
+static int queue_raw_packet(LIBSSH2_SESSION *session,
+                            const unsigned char *payload, size_t len)
+{
+    unsigned char *data;
+
+    data = SSH2_ALLOC(session, len);
+    if(!data)
+        return 1;
+
+    memcpy(data, payload, len);
+    return ssh2_packet_add(session, data, len, 0, 0);
+}
+
+static int test_userauth_bounds(void)
+{
+    /* Banner shorter than 5 bytes */
+    static const unsigned char tiny_banner[] = {
+        SSH_MSG_USERAUTH_BANNER, 0, 0, 0
+    };
+    /* Truncated SSH_MSG_USERAUTH_BANNER: banner_len=50, only 4 bytes */
+    static const unsigned char bad_banner[] = {
+        SSH_MSG_USERAUTH_BANNER, 0, 0, 0, 50, 'h', 'i', '!', '!'
+    };
+    /* Valid banner followed by empty-methods FAILURE */
+    static const unsigned char good_banner[] = {
+        SSH_MSG_USERAUTH_BANNER, 0, 0, 0, 5, 'h', 'e', 'l', 'l', 'o',
+        0, 0, 0, 0
+    };
+    static const unsigned char empty_failure[] = {
+        SSH_MSG_USERAUTH_FAILURE, 0, 0, 0, 0, 0
+    };
+    /* Failure shorter than 5 bytes */
+    static const unsigned char tiny_failure[] = {
+        SSH_MSG_USERAUTH_FAILURE, 0, 0, 0
+    };
+    /* SSH_MSG_USERAUTH_FAILURE missing trailing partial-success boolean */
+    static const unsigned char bad_failure[] = {
+        SSH_MSG_USERAUTH_FAILURE, 0, 0, 0, 4, 'n', 'o', 'n', 'e'
+    };
+    /* Valid SSH_MSG_USERAUTH_FAILURE with "publickey" + partial=0 */
+    static const unsigned char good_failure[] = {
+        SSH_MSG_USERAUTH_FAILURE,
+        0, 0, 0, 9, 'p', 'u', 'b', 'l', 'i', 'c', 'k', 'e', 'y',
+        0
+    };
+    /* Short (<4B), zero-method-len, and oversized method-len pubkeydata */
+    static const unsigned char tiny_pubkey[] = { 0, 0, 1 };
+    static const unsigned char zero_pubkey[] = { 0, 0, 0, 0, 'x' };
+    static const unsigned char bad_pubkey[] = { 0, 0, 0, 99, 's', 's', 'h' };
+    LIBSSH2_SESSION *session;
+    char *methods;
+    int rc;
+    int err = 0;
+
+    session = libssh2_session_init();
+    if(!session)
+        return 1;
+
+    session->recv_cb = transport_feed_recv;
+    transport_feed = NULL;
+    transport_feed_len = 0;
+    session->socket_state = SSH2_SOCKET_CONNECTED;
+
+    /* 1. Tiny and truncated banner must fail closed */
+    session->userauth_list_state = ssh2_NB_state_sent;
+    if(queue_raw_packet(session, tiny_banner, sizeof(tiny_banner)))
+        err++;
+    else {
+        methods = libssh2_userauth_list(session, "u", 1);
+        if(methods ||
+           libssh2_session_last_errno(session) != LIBSSH2_ERROR_PROTO) {
+            fprintf(stderr, "userauth tiny banner: err=%d\n",
+                    libssh2_session_last_errno(session));
+            err++;
+        }
+    }
+
+    session->userauth_list_state = ssh2_NB_state_sent;
+    if(queue_raw_packet(session, bad_banner, sizeof(bad_banner)))
+        err++;
+    else {
+        methods = libssh2_userauth_list(session, "u", 1);
+        if(methods ||
+           libssh2_session_last_errno(session) !=
+               LIBSSH2_ERROR_OUT_OF_BOUNDARY) {
+            fprintf(stderr, "userauth bad banner: err=%d\n",
+                    libssh2_session_last_errno(session));
+            err++;
+        }
+    }
+
+    /* 2. Valid banner (EAGAIN waiting for FAILURE) + empty failure */
+    libssh2_session_set_blocking(session, 0);
+    session->userauth_list_state = ssh2_NB_state_sent;
+    if(queue_raw_packet(session, good_banner, sizeof(good_banner)))
+        err++;
+    else {
+        methods = libssh2_userauth_list(session, "u", 1);
+        if(methods ||
+           libssh2_session_last_errno(session) != LIBSSH2_ERROR_EAGAIN ||
+           !session->userauth_banner ||
+           strcmp(session->userauth_banner, "hello")) {
+            fprintf(stderr, "userauth good banner: err=%d banner=%s\n",
+                    libssh2_session_last_errno(session),
+                    session->userauth_banner ? session->userauth_banner :
+                    "(null)");
+            err++;
+        }
+    }
+
+    session->userauth_list_state = ssh2_NB_state_sent;
+    if(queue_raw_packet(session, empty_failure, sizeof(empty_failure)))
+        err++;
+    else {
+        methods = libssh2_userauth_list(session, "u", 1);
+        if(!methods || methods[0]) {
+            fprintf(stderr, "userauth empty fail: methods=%s\n",
+                    methods ? methods : "(null)");
+            err++;
+        }
+        SSH2_SAFEFREE(session, session->userauth_list_data);
+    }
+    libssh2_session_set_blocking(session, 1);
+
+    /* 3. Tiny failure and failure missing partial-success byte */
+    session->userauth_list_state = ssh2_NB_state_sent;
+    if(queue_raw_packet(session, tiny_failure, sizeof(tiny_failure)))
+        err++;
+    else {
+        methods = libssh2_userauth_list(session, "u", 1);
+        if(methods ||
+           libssh2_session_last_errno(session) != LIBSSH2_ERROR_PROTO) {
+            fprintf(stderr, "userauth tiny failure: err=%d\n",
+                    libssh2_session_last_errno(session));
+            err++;
+        }
+    }
+
+    session->userauth_list_state = ssh2_NB_state_sent;
+    if(queue_raw_packet(session, bad_failure, sizeof(bad_failure)))
+        err++;
+    else {
+        methods = libssh2_userauth_list(session, "u", 1);
+        if(methods ||
+           libssh2_session_last_errno(session) !=
+               LIBSSH2_ERROR_OUT_OF_BOUNDARY) {
+            fprintf(stderr, "userauth bad failure: err=%d\n",
+                    libssh2_session_last_errno(session));
+            err++;
+        }
+    }
+
+    /* 4. Valid failure packet returns methods string */
+    session->userauth_list_state = ssh2_NB_state_sent;
+    if(queue_raw_packet(session, good_failure, sizeof(good_failure)))
+        err++;
+    else {
+        methods = libssh2_userauth_list(session, "u", 1);
+        if(!methods || strcmp(methods, "publickey")) {
+            fprintf(stderr, "userauth good failure: methods=%s\n",
+                    methods ? methods : "(null)");
+            err++;
+        }
+        SSH2_SAFEFREE(session, session->userauth_list_data);
+    }
+
+    /* 5. pubkeydata < 4B, zero method_len, and oversized method_len */
+    rc = libssh2_userauth_publickey(session, "u", tiny_pubkey,
+                                    sizeof(tiny_pubkey), NULL, NULL);
+    if(rc != LIBSSH2_ERROR_PUBLICKEY_UNVERIFIED) {
+        fprintf(stderr, "userauth tiny pubkey: rc=%d\n", rc);
+        err++;
+    }
+
+    rc = libssh2_userauth_publickey(session, "u", zero_pubkey,
+                                    sizeof(zero_pubkey), NULL, NULL);
+    if(rc != LIBSSH2_ERROR_OUT_OF_BOUNDARY) {
+        fprintf(stderr, "userauth zero pubkey: rc=%d\n", rc);
+        err++;
+    }
+
+    rc = libssh2_userauth_publickey(session, "u", bad_pubkey,
+                                    sizeof(bad_pubkey), NULL, NULL);
+    if(rc != LIBSSH2_ERROR_OUT_OF_BOUNDARY) {
+        fprintf(stderr, "userauth bad pubkey: rc=%d\n", rc);
+        err++;
+    }
+
+    libssh2_session_free(session);
+
+    return err > 0;
+}
+
 int main(int argc, char *argv[])
 {
     LIBSSH2_SESSION *session;
@@ -1449,6 +1642,7 @@ int main(int argc, char *argv[])
     rc |= test_ssh2_string_buf();
     rc |= test_packet_add_bounds();
     rc |= test_publickey_bounds();
+    rc |= test_userauth_bounds();
 
     libssh2_session_free(session);
 
