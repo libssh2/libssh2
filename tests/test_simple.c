@@ -1036,6 +1036,202 @@ static int test_ssh2_string_buf(void)
     return err > 0;
 }
 
+static int test_packet_add_bounds(void)
+{
+    LIBSSH2_SESSION *session;
+    LIBSSH2_CHANNEL *channel;
+    unsigned char *pkt;
+    int rc;
+    int err = 0;
+
+    session = libssh2_session_init();
+    if(!session)
+        return 1;
+
+    channel = SSH2_CALLOC(session, sizeof(*channel));
+    if(!channel) {
+        libssh2_session_free(session);
+        return 1;
+    }
+    channel->session = session;
+    channel->local.id = 7;
+    channel->local.window_size = 100;
+    ssh2_list_add(&session->channels, &channel->node);
+
+    /* Truncated SSH_MSG_GLOBAL_REQUEST with huge string length */
+    pkt = SSH2_ALLOC(session, 5);
+    if(!pkt)
+        err++;
+    else {
+        pkt[0] = SSH_MSG_GLOBAL_REQUEST;
+        pkt[1] = 0xff;
+        pkt[2] = 0xff;
+        pkt[3] = 0xff;
+        pkt[4] = 0xff;
+        rc = ssh2_packet_add(session, pkt, 5, 0, 0);
+        if(rc) {
+            fprintf(stderr, "packet_add truncated global req: rc=%d\n", rc);
+            err++;
+        }
+    }
+
+    /* SSH_MSG_GLOBAL_REQUEST with name present but missing want_reply byte */
+    pkt = SSH2_ALLOC(session, 8);
+    if(!pkt)
+        err++;
+    else {
+        pkt[0] = SSH_MSG_GLOBAL_REQUEST;
+        ssh2_htonu32(pkt + 1, 3);
+        pkt[5] = 'a';
+        pkt[6] = 'b';
+        pkt[7] = 'c';
+        rc = ssh2_packet_add(session, pkt, 8, 0, 0);
+        if(rc) {
+            fprintf(stderr, "packet_add missing want_reply: rc=%d\n", rc);
+            err++;
+        }
+    }
+
+    /* Truncated SSH_MSG_CHANNEL_DATA and EXTENDED_DATA */
+    pkt = SSH2_ALLOC(session, 5);
+    if(!pkt)
+        err++;
+    else {
+        memset(pkt, 0, 5);
+        pkt[0] = SSH_MSG_CHANNEL_DATA;
+        rc = ssh2_packet_add(session, pkt, 5, 0, 0);
+        if(rc) {
+            fprintf(stderr, "packet_add truncated chan data: rc=%d\n", rc);
+            err++;
+        }
+    }
+
+    pkt = SSH2_ALLOC(session, 10);
+    if(!pkt)
+        err++;
+    else {
+        memset(pkt, 0, 10);
+        pkt[0] = SSH_MSG_CHANNEL_EXTENDED_DATA;
+        ssh2_htonu32(pkt + 1, 7);
+        rc = ssh2_packet_add(session, pkt, 10, 0, 0);
+        if(rc) {
+            fprintf(stderr, "packet_add truncated ext data: rc=%d\n", rc);
+            err++;
+        }
+    }
+
+    /* Truncated SSH_MSG_CHANNEL_EOF and CLOSE */
+    pkt = SSH2_ALLOC(session, 3);
+    if(!pkt)
+        err++;
+    else {
+        memset(pkt, 0, 3);
+        pkt[0] = SSH_MSG_CHANNEL_EOF;
+        rc = ssh2_packet_add(session, pkt, 3, 0, 0);
+        if(rc || channel->remote.eof) {
+            fprintf(stderr, "packet_add truncated eof: rc=%d\n", rc);
+            err++;
+        }
+    }
+
+    pkt = SSH2_ALLOC(session, 3);
+    if(!pkt)
+        err++;
+    else {
+        memset(pkt, 0, 3);
+        pkt[0] = SSH_MSG_CHANNEL_CLOSE;
+        rc = ssh2_packet_add(session, pkt, 3, 0, 0);
+        if(rc || channel->remote.close) {
+            fprintf(stderr, "packet_add truncated close: rc=%d\n", rc);
+            err++;
+        }
+    }
+
+    /* Truncated SSH_MSG_CHANNEL_WINDOW_ADJUST */
+    pkt = SSH2_ALLOC(session, 8);
+    if(!pkt)
+        err++;
+    else {
+        memset(pkt, 0, 8);
+        pkt[0] = SSH_MSG_CHANNEL_WINDOW_ADJUST;
+        pkt[4] = 7;
+        rc = ssh2_packet_add(session, pkt, 8, 0, 0);
+        if(rc || channel->local.window_size != 100) {
+            fprintf(stderr, "packet_add truncated winadj: rc=%d\n", rc);
+            err++;
+        }
+    }
+
+    /* Valid SSH_MSG_CHANNEL_WINDOW_ADJUST, EOF, and CLOSE on channel 7 */
+    pkt = SSH2_ALLOC(session, 9);
+    if(!pkt)
+        err++;
+    else {
+        memset(pkt, 0, 9);
+        pkt[0] = SSH_MSG_CHANNEL_WINDOW_ADJUST;
+        pkt[4] = 7;
+        pkt[8] = 50;
+        rc = ssh2_packet_add(session, pkt, 9, 0, 0);
+        if(rc || channel->local.window_size != 150) {
+            fprintf(stderr, "packet_add valid winadj: rc=%d win=%u\n",
+                    rc, channel->local.window_size);
+            err++;
+        }
+    }
+
+    pkt = SSH2_ALLOC(session, 5);
+    if(!pkt)
+        err++;
+    else {
+        memset(pkt, 0, 5);
+        pkt[0] = SSH_MSG_CHANNEL_EOF;
+        pkt[4] = 7;
+        rc = ssh2_packet_add(session, pkt, 5, 0, 0);
+        if(rc || !channel->remote.eof) {
+            fprintf(stderr, "packet_add valid eof: rc=%d eof=%d\n",
+                    rc, channel->remote.eof);
+            err++;
+        }
+    }
+
+    pkt = SSH2_ALLOC(session, 5);
+    if(!pkt)
+        err++;
+    else {
+        memset(pkt, 0, 5);
+        pkt[0] = SSH_MSG_CHANNEL_CLOSE;
+        pkt[4] = 7;
+        rc = ssh2_packet_add(session, pkt, 5, 0, 0);
+        if(rc || !channel->remote.close) {
+            fprintf(stderr, "packet_add valid close: rc=%d close=%d\n",
+                    rc, channel->remote.close);
+            err++;
+        }
+    }
+
+    /* Truncated SSH_MSG_CHANNEL_OPEN */
+    pkt = SSH2_ALLOC(session, 17);
+    if(!pkt)
+        err++;
+    else {
+        memset(pkt, 0, 17);
+        pkt[0] = SSH_MSG_CHANNEL_OPEN;
+        pkt[1] = 0x7f;
+        pkt[2] = 0xff;
+        pkt[3] = 0xff;
+        pkt[4] = 0xff;
+        rc = ssh2_packet_add(session, pkt, 17, 0, 0);
+        if(rc) {
+            fprintf(stderr, "packet_add bad chan open: rc=%d\n", rc);
+            err++;
+        }
+    }
+
+    libssh2_session_free(session);
+
+    return err > 0;
+}
+
 int main(int argc, char *argv[])
 {
     LIBSSH2_SESSION *session;
@@ -1077,6 +1273,7 @@ int main(int argc, char *argv[])
 
     rc |= test_transport_empty_payload();
     rc |= test_ssh2_string_buf();
+    rc |= test_packet_add_bounds();
 
     libssh2_session_free(session);
 
