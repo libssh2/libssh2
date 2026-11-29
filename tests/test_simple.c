@@ -32,6 +32,7 @@
  */
 
 #include "libssh2_priv.h"
+#include "libssh2_publickey.h"
 #include "libssh2_sftp.h"
 #include "sftp.h"
 #include "transport.h"
@@ -1098,6 +1099,318 @@ static int test_packet_add_bounds(void)
     return err > 0;
 }
 
+static int queue_channel_data(LIBSSH2_SESSION *session, uint32_t chan_id,
+                              const unsigned char *payload, size_t len)
+{
+    unsigned char *data;
+
+    data = SSH2_ALLOC(session, 9 + len);
+    if(!data)
+        return 1;
+
+    data[0] = SSH_MSG_CHANNEL_DATA;
+    ssh2_htonu32(data + 1, chan_id);
+    ssh2_htonu32(data + 5, (uint32_t)len);
+    if(len)
+        memcpy(data + 9, payload, len);
+
+    return ssh2_packet_add(session, data, 9 + len, 0, 0);
+}
+
+static int test_publickey_bounds(void)
+{
+    /* Truncated response ID (name_len=50, only 3 bytes follow) */
+    static const unsigned char bad_respid[] = {
+        0, 0, 0, 7, 0, 0, 0, 50, 'b', 'a', 'd'
+    };
+    /* Truncated STATUS packet: len=18, "status", status=0, descr_len=99 */
+    static const unsigned char bad_status[] = {
+        0, 0, 0, 18,
+        0, 0, 0, 6, 's', 't', 'a', 't', 'u', 's',
+        0, 0, 0, 0,
+        0, 0, 0, 99
+    };
+    /* Version 1 PUBLICKEY with truncated blob */
+    static const unsigned char bad_v1_pub[] = {
+        0, 0, 0, 27,
+        0, 0, 0, 9, 'p', 'u', 'b', 'l', 'i', 'c', 'k', 'e', 'y',
+        0, 0, 0, 1, 'c',
+        0, 0, 0, 1, 'n',
+        0, 0, 0, 99
+    };
+    /* Version 1 valid PUBLICKEY with comment + STATUS OK */
+    static const unsigned char good_v1_list[] = {
+        0, 0, 0, 29,
+        0, 0, 0, 9, 'p', 'u', 'b', 'l', 'i', 'c', 'k', 'e', 'y',
+        0, 0, 0, 2, 'h', 'i',
+        0, 0, 0, 1, 'n',
+        0, 0, 0, 1, 'k',
+        0, 0, 0, 22,
+        0, 0, 0, 6, 's', 't', 'a', 't', 'u', 's',
+        0, 0, 0, 0,
+        0, 0, 0, 0,
+        0, 0, 0, 0
+    };
+    /* Version 2 PUBLICKEY with num_attrs=1 and truncated attribute */
+    static const unsigned char bad_v2_attr[] = {
+        0, 0, 0, 31,
+        0, 0, 0, 9, 'p', 'u', 'b', 'l', 'i', 'c', 'k', 'e', 'y',
+        0, 0, 0, 1, 'n',
+        0, 0, 0, 1, 'k',
+        0, 0, 0, 1,
+        0, 0, 0, 99
+    };
+    /* Oversized STATUS description (> LIBSSH2_PACKET_MAXPAYLOAD) */
+    static const unsigned char bad_status_large_descr[] = {
+        0, 0, 0, 18,
+        0, 0, 0, 6, 's', 't', 'a', 't', 'u', 's',
+        0, 0, 0, 0,
+        0xff, 0xff, 0xff, 0xff
+    };
+    /* Version 2 PUBLICKEY with oversized key name */
+    static const unsigned char bad_v2_large_name[] = {
+        0, 0, 0, 17,
+        0, 0, 0, 9, 'p', 'u', 'b', 'l', 'i', 'c', 'k', 'e', 'y',
+        0xff, 0xff, 0xff, 0xff
+    };
+    /* Version 2 PUBLICKEY with oversized attribute name */
+    static const unsigned char bad_v2_large_aname[] = {
+        0, 0, 0, 31,
+        0, 0, 0, 9, 'p', 'u', 'b', 'l', 'i', 'c', 'k', 'e', 'y',
+        0, 0, 0, 1, 'n',
+        0, 0, 0, 1, 'k',
+        0, 0, 0, 1,
+        0xff, 0xff, 0xff, 0xff
+    };
+    /* Version 2 PUBLICKEY with num_attrs > PUBLICKEY_ATTRS_MAX (1024) */
+    static const unsigned char bad_v2_many_attrs[] = {
+        0, 0, 0, 27,
+        0, 0, 0, 9, 'p', 'u', 'b', 'l', 'i', 'c', 'k', 'e', 'y',
+        0, 0, 0, 1, 'n',
+        0, 0, 0, 1, 'k',
+        0, 0, 4, 1
+    };
+    /* Valid v2 PUBLICKEY ("ssh-rsa", blob="ab", 0 attrs) + STATUS OK */
+    static const unsigned char good_v2_list[] = {
+        0, 0, 0, 34,
+        0, 0, 0, 9, 'p', 'u', 'b', 'l', 'i', 'c', 'k', 'e', 'y',
+        0, 0, 0, 7, 's', 's', 'h', '-', 'r', 's', 'a',
+        0, 0, 0, 2, 'a', 'b',
+        0, 0, 0, 0,
+        0, 0, 0, 22,
+        0, 0, 0, 6, 's', 't', 'a', 't', 'u', 's',
+        0, 0, 0, 0,
+        0, 0, 0, 0,
+        0, 0, 0, 0
+    };
+    LIBSSH2_SESSION *session;
+    LIBSSH2_CHANNEL *channel;
+    LIBSSH2_PUBLICKEY *pkey;
+    libssh2_publickey_list *list = NULL;
+    unsigned long num_keys = 0;
+    char *errmsg = NULL;
+    int rc;
+    int err = 0;
+
+    session = libssh2_session_init();
+    if(!session)
+        return 1;
+
+    channel = SSH2_CALLOC(session, sizeof(*channel));
+    pkey = SSH2_CALLOC(session, sizeof(*pkey));
+    if(!channel || !pkey) {
+        SSH2_FREE(session, pkey);
+        SSH2_FREE(session, channel);
+        libssh2_session_free(session);
+        return 1;
+    }
+
+    channel->session = session;
+    channel->local.id = 1;
+    channel->local.window_size = 65536;
+    channel->remote.window_size = 65536;
+    channel->remote.packet_size = 65536;
+    ssh2_list_add(&session->channels, &channel->node);
+    pkey->channel = channel;
+    pkey->version = 2;
+    session->recv_cb = transport_feed_recv;
+    transport_feed = NULL;
+    transport_feed_len = 0;
+    session->socket_state = SSH2_SOCKET_CONNECTED;
+
+    /* 1. Truncated response ID must fail closed */
+    pkey->listFetch_state = ssh2_NB_state_sent;
+    if(queue_channel_data(session, 1, bad_respid, sizeof(bad_respid)))
+        err++;
+    else {
+        rc = libssh2_publickey_list_fetch(pkey, &num_keys, &list);
+        if(rc != -1 ||
+           libssh2_session_last_errno(session) !=
+               LIBSSH2_ERROR_PUBLICKEY_PROTOCOL) {
+            fprintf(stderr, "publickey bad respid: rc=%d err=%d\n",
+                    rc, libssh2_session_last_errno(session));
+            err++;
+        }
+    }
+
+    /* 2. Truncated STATUS vs oversized field telemetry must be preserved */
+    pkey->listFetch_state = ssh2_NB_state_sent;
+    if(queue_channel_data(session, 1, bad_status, sizeof(bad_status)))
+        err++;
+    else {
+        rc = libssh2_publickey_list_fetch(pkey, &num_keys, &list);
+        if(rc != -1 ||
+           libssh2_session_last_error(session, &errmsg, NULL, 0) !=
+               LIBSSH2_ERROR_BUFFER_TOO_SMALL ||
+           !errmsg || strcmp(errmsg, "ListFetch data too short")) {
+            fprintf(stderr, "publickey bad status: rc=%d err=%d msg=%s\n",
+                    rc, libssh2_session_last_errno(session),
+                    errmsg ? errmsg : "(null)");
+            err++;
+        }
+    }
+
+    pkey->listFetch_state = ssh2_NB_state_sent;
+    if(queue_channel_data(session, 1, bad_status_large_descr,
+                          sizeof(bad_status_large_descr)))
+        err++;
+    else {
+        rc = libssh2_publickey_list_fetch(pkey, &num_keys, &list);
+        if(rc != -1 ||
+           libssh2_session_last_error(session, &errmsg, NULL, 0) !=
+               LIBSSH2_ERROR_OUT_OF_BOUNDARY ||
+           !errmsg || strcmp(errmsg, "Public key description too large")) {
+            fprintf(stderr,
+                    "publickey large descr: rc=%d err=%d msg=%s\n",
+                    rc, libssh2_session_last_errno(session),
+                    errmsg ? errmsg : "(null)");
+            err++;
+        }
+    }
+
+    /* 3. Version 1 truncated blob and valid v1 entry */
+    pkey->version = 1;
+    pkey->listFetch_state = ssh2_NB_state_sent;
+    if(queue_channel_data(session, 1, bad_v1_pub, sizeof(bad_v1_pub)))
+        err++;
+    else {
+        rc = libssh2_publickey_list_fetch(pkey, &num_keys, &list);
+        if(rc != -1 ||
+           libssh2_session_last_errno(session) !=
+               LIBSSH2_ERROR_BUFFER_TOO_SMALL) {
+            fprintf(stderr, "publickey bad v1: rc=%d err=%d\n",
+                    rc, libssh2_session_last_errno(session));
+            err++;
+        }
+    }
+
+    pkey->listFetch_state = ssh2_NB_state_sent;
+    if(queue_channel_data(session, 1, good_v1_list, sizeof(good_v1_list)))
+        err++;
+    else {
+        rc = libssh2_publickey_list_fetch(pkey, &num_keys, &list);
+        if(rc || num_keys != 1 || !list || list[0].num_attrs != 1 ||
+           list[0].attrs[0].value_len != 2 ||
+           memcmp(list[0].attrs[0].value, "hi", 2)) {
+            fprintf(stderr, "publickey valid v1: rc=%d num=%lu\n",
+                    rc, num_keys);
+            err++;
+        }
+        if(list) {
+            libssh2_publickey_list_free(pkey, list);
+            list = NULL;
+        }
+    }
+
+    /* 4. Version 2 truncated attribute and oversized num_attrs */
+    pkey->version = 2;
+    pkey->listFetch_state = ssh2_NB_state_sent;
+    if(queue_channel_data(session, 1, bad_v2_attr, sizeof(bad_v2_attr)))
+        err++;
+    else {
+        rc = libssh2_publickey_list_fetch(pkey, &num_keys, &list);
+        if(rc != -1 ||
+           libssh2_session_last_errno(session) !=
+               LIBSSH2_ERROR_BUFFER_TOO_SMALL) {
+            fprintf(stderr, "publickey bad v2 attr: rc=%d err=%d\n",
+                    rc, libssh2_session_last_errno(session));
+            err++;
+        }
+    }
+
+    pkey->listFetch_state = ssh2_NB_state_sent;
+    if(queue_channel_data(session, 1, bad_v2_large_name,
+                          sizeof(bad_v2_large_name)))
+        err++;
+    else {
+        rc = libssh2_publickey_list_fetch(pkey, &num_keys, &list);
+        if(rc != -1 ||
+           libssh2_session_last_error(session, &errmsg, NULL, 0) !=
+               LIBSSH2_ERROR_OUT_OF_BOUNDARY ||
+           !errmsg || strcmp(errmsg, "Public key name too large")) {
+            fprintf(stderr,
+                    "publickey large name: rc=%d err=%d msg=%s\n",
+                    rc, libssh2_session_last_errno(session),
+                    errmsg ? errmsg : "(null)");
+            err++;
+        }
+    }
+
+    pkey->listFetch_state = ssh2_NB_state_sent;
+    if(queue_channel_data(session, 1, bad_v2_large_aname,
+                          sizeof(bad_v2_large_aname)))
+        err++;
+    else {
+        rc = libssh2_publickey_list_fetch(pkey, &num_keys, &list);
+        if(rc != -1 ||
+           libssh2_session_last_error(session, &errmsg, NULL, 0) !=
+               LIBSSH2_ERROR_OUT_OF_BOUNDARY ||
+           !errmsg || strcmp(errmsg, "Public key attribute name too large")) {
+            fprintf(stderr,
+                    "publickey large aname: rc=%d err=%d msg=%s\n",
+                    rc, libssh2_session_last_errno(session),
+                    errmsg ? errmsg : "(null)");
+            err++;
+        }
+    }
+
+    pkey->listFetch_state = ssh2_NB_state_sent;
+    if(queue_channel_data(session, 1, bad_v2_many_attrs,
+                          sizeof(bad_v2_many_attrs)))
+        err++;
+    else {
+        rc = libssh2_publickey_list_fetch(pkey, &num_keys, &list);
+        if(rc != -1 ||
+           libssh2_session_last_errno(session) !=
+               LIBSSH2_ERROR_OUT_OF_BOUNDARY) {
+            fprintf(stderr, "publickey too many attrs: rc=%d err=%d\n",
+                    rc, libssh2_session_last_errno(session));
+            err++;
+        }
+    }
+
+    /* 5. Valid v2 PUBLICKEY + STATUS OK must succeed */
+    pkey->listFetch_state = ssh2_NB_state_sent;
+    if(queue_channel_data(session, 1, good_v2_list, sizeof(good_v2_list)))
+        err++;
+    else {
+        rc = libssh2_publickey_list_fetch(pkey, &num_keys, &list);
+        if(rc || num_keys != 1 || !list || list[0].name_len != 7 ||
+           list[0].blob_len != 2 || memcmp(list[0].blob, "ab", 2)) {
+            fprintf(stderr, "publickey valid v2: rc=%d num=%lu\n",
+                    rc, num_keys);
+            err++;
+        }
+        if(list)
+            libssh2_publickey_list_free(pkey, list);
+    }
+
+    SSH2_FREE(session, pkey);
+    libssh2_session_free(session);
+
+    return err > 0;
+}
+
 int main(int argc, char *argv[])
 {
     LIBSSH2_SESSION *session;
@@ -1135,6 +1448,7 @@ int main(int argc, char *argv[])
     rc |= test_transport_empty_payload();
     rc |= test_ssh2_string_buf();
     rc |= test_packet_add_bounds();
+    rc |= test_publickey_bounds();
 
     libssh2_session_free(session);
 
