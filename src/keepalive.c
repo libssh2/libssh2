@@ -56,6 +56,9 @@ int libssh2_keepalive_send(LIBSSH2_SESSION *session, int *seconds_to_next)
     if(!session)
         return LIBSSH2_ERROR_BAD_USE;
 
+    if(session->callback_active)
+        return ssh2_err(session, LIBSSH2_ERROR_BAD_USE,
+                        "Recursive transport callback");
     if(!session->keepalive_interval) {
         if(seconds_to_next)
             *seconds_to_next = 0;

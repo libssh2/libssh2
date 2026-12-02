@@ -3490,6 +3490,44 @@ static int kex_agree_comp(LIBSSH2_SESSION *session,
  * The Client gets to make the final call on "agreed methods"
  */
 
+/* Classify only an intact initial SSH_MSG_KEXINIT from a callback stream.
+ * A malformed packet or a failure exchanging keys never authorizes the
+ * application's one fresh compatibility negotiation. */
+static int complete_kexinit_names(unsigned char *data, size_t len)
+{
+    struct string_buf buf;
+    unsigned int i;
+    unsigned char guess;
+    uint32_t reserved;
+
+    if(len < 17 || data[0] != SSH_MSG_KEXINIT)
+        return 0;
+    buf.data = data;
+    buf.len = len;
+    buf.dataptr = data + 17;
+    for(i = 0; i < 10; i++) {
+        char *names;
+        size_t length, j, part = 0;
+        if(ssh2_get_chars(&buf, &names, &length) || (!length && i < 8))
+            return 0;
+        for(j = 0; j < length; j++) {
+            unsigned char c = (unsigned char)names[j];
+            if(c == ',') {
+                if(!part)
+                    return 0;
+                part = 0;
+            }
+            else if(c < 33 || c > 126 || ++part > 64)
+                return 0;
+        }
+        if(length && !part)
+            return 0;
+    }
+    return !ssh2_get_byte(&buf, &guess) && guess <= 1 &&
+        !ssh2_get_u32(&buf, &reserved) && !reserved &&
+        buf.dataptr == data + len;
+}
+
 /*
  * Decide which specific method to use of the methods offered by each party
  */
@@ -3682,8 +3720,14 @@ int ssh2_kex_exchange(LIBSSH2_SESSION *session, int reexchange,
             key_state->data = NULL;
 
             if(kex_agree_methods(session, session->remote.kexinit,
-                                 session->remote.kexinit_len))
+                                 session->remote.kexinit_len)) {
                 rc = LIBSSH2_ERROR_KEX_FAILURE;
+                if(session->transport_mode == SSH2_TRANSPORT_CALLBACK &&
+                   (session->state & SSH2_STATE_INITIAL_KEX) &&
+                   complete_kexinit_names(session->remote.kexinit,
+                                          session->remote.kexinit_len))
+                    rc = LIBSSH2_ERROR_METHOD_NONE;
+            }
 
             key_state->state = ssh2_NB_state_sent2;
         }

@@ -81,6 +81,45 @@ static LIBSSH2_REALLOC_FUNC(ssh2_default_realloc)
     return realloc(ptr, count);
 }
 
+/* Only callback transports are latched after an uncertain write. */
+ssize_t ssh2_session_send(LIBSSH2_SESSION *session, const void *buffer,
+                          size_t length, int flags)
+{
+    ssize_t rc;
+    void *context;
+    if(session->transport_mode != SSH2_TRANSPORT_CALLBACK)
+        return SSH2_SEND_FD(session, session->socket_fd, buffer, length,
+                            flags);
+    if(session->callback_send_error)
+        return session->callback_send_error;
+    session->callback_active = 1;
+    context = session->transport_abstract;
+    rc = session->send_cb(LIBSSH2_INVALID_SOCKET, buffer, length, flags,
+                          &context);
+    session->callback_active = 0;
+    if((rc == 0 && length) || (rc > 0 && (size_t)rc > length))
+        rc = -EIO;
+    if(rc < 0 && rc != -EAGAIN)
+        session->callback_send_error = -EIO;
+    return rc;
+}
+
+ssize_t ssh2_session_recv(LIBSSH2_SESSION *session, void *buffer,
+                          size_t length, int flags)
+{
+    ssize_t rc;
+    void *context;
+    if(session->transport_mode != SSH2_TRANSPORT_CALLBACK)
+        return SSH2_RECV_FD(session, session->socket_fd, buffer, length,
+                            flags);
+    session->callback_active = 1;
+    context = session->transport_abstract;
+    rc = session->recv_cb(LIBSSH2_INVALID_SOCKET, buffer, length, flags,
+                          &context);
+    session->callback_active = 0;
+    return rc > 0 && (size_t)rc > length ? -EIO : rc;
+}
+
 /*
  * Wait for a hello from the remote host
  * Allocate a buffer and store the banner in session->remote.banner
@@ -348,6 +387,9 @@ int libssh2_session_banner_set(LIBSSH2_SESSION *session, const char *banner)
     if(!session)
         return LIBSSH2_ERROR_BAD_USE;
 
+    if(session->transport_mode == SSH2_TRANSPORT_CALLBACK)
+        return ssh2_err(session, LIBSSH2_ERROR_BAD_USE,
+                        "Callback transport already owns the banner");
     banner_len = banner ? strlen(banner) : 0;
 
     if(banner_len > (4 * 1024 * 1024))
@@ -453,6 +495,13 @@ libssh2_cb_generic *libssh2_session_callback_set2(LIBSSH2_SESSION *session,
     if(!session)
         return NULL;
 
+    if(session->transport_mode == SSH2_TRANSPORT_CALLBACK &&
+       (cbtype == LIBSSH2_CALLBACK_SEND || cbtype == LIBSSH2_CALLBACK_RECV)) {
+        ssh2_err(session, LIBSSH2_ERROR_BAD_USE,
+                 "Transport callbacks are fixed after startup");
+        return NULL;
+    }
+
     switch(cbtype) {
     case LIBSSH2_CALLBACK_IGNORE:
         oldcb = (libssh2_cb_generic *)session->ssh_msg_ignore;
@@ -557,6 +606,10 @@ int ssh2_wait_socket(LIBSSH2_SESSION *session, ssh2_time_t start_time)
     ssh2_timediff_t time_to_next = 0;
     ssh2_timediff_t elapsed_time;
     ssh2_timediff_t api_timeout = ssh2_ms_to_timediff(session->api_timeout_ms);
+
+    if(session->transport_mode == SSH2_TRANSPORT_CALLBACK)
+        return ssh2_err(session, LIBSSH2_ERROR_BAD_USE,
+                        "Application owns callback transport waits");
 
     /* since libssh2 often sets EAGAIN internally before this function is
        called, we can decrease some amount of confusion in user programs by
@@ -678,36 +731,39 @@ int ssh2_wait_socket(LIBSSH2_SESSION *session, ssh2_time_t start_time)
     return 0; /* ready to try again */
 }
 
-static int session_startup(LIBSSH2_SESSION *session, libssh2_socket_t sock)
+static int session_prepare_socket(LIBSSH2_SESSION *session,
+                                  libssh2_socket_t sock)
+{
+    int rc;
+    ssh2_deb((session, LIBSSH2_TRACE_TRANS,
+              "session_startup for socket %ld", (long)sock));
+    if(LIBSSH2_INVALID_SOCKET == sock)  /* Did we forget something? */
+        return ssh2_err(session, LIBSSH2_ERROR_BAD_SOCKET,
+                        "Bad socket provided");
+
+    session->socket_fd = sock;
+
+    session->socket_prev_blockstate =
+        !session_get_socket_nonblocking(session->socket_fd);
+
+    if(session->socket_prev_blockstate) {
+        /* If in blocking state change to non-blocking */
+        rc = session_nonblock(session->socket_fd, 1);
+        if(rc)
+            return ssh2_err(session, rc,
+                            "Failed changing socket's "
+                            "blocking state to non-blocking");
+    }
+    session->transport_mode = SSH2_TRANSPORT_SOCKET;
+    return 0;
+}
+
+static int session_startup(LIBSSH2_SESSION *session)
 {
     int rc;
 
-    if(!session)
-        return LIBSSH2_ERROR_BAD_USE;
-
-    if(session->startup_state == ssh2_NB_state_idle) {
-        ssh2_deb((session, LIBSSH2_TRACE_TRANS,
-                  "session_startup for socket %ld", (long)sock));
-        if(LIBSSH2_INVALID_SOCKET == sock)  /* Did we forget something? */
-            return ssh2_err(session, LIBSSH2_ERROR_BAD_SOCKET,
-                            "Bad socket provided");
-
-        session->socket_fd = sock;
-
-        session->socket_prev_blockstate =
-            !session_get_socket_nonblocking(session->socket_fd);
-
-        if(session->socket_prev_blockstate) {
-            /* If in blocking state change to non-blocking */
-            rc = session_nonblock(session->socket_fd, 1);
-            if(rc)
-                return ssh2_err(session, rc,
-                                "Failed changing socket's "
-                                "blocking state to non-blocking");
-        }
-
+    if(session->startup_state == ssh2_NB_state_idle)
         session->startup_state = ssh2_NB_state_created;
-    }
 
     if(session->startup_state == ssh2_NB_state_created) {
         rc = session_banner_send(session);
@@ -817,9 +873,51 @@ int libssh2_session_handshake(LIBSSH2_SESSION *session, libssh2_socket_t sock)
     if(!session)
         return LIBSSH2_ERROR_BAD_USE;
 
-    BLOCK_ADJUST(rc, session, session_startup(session, sock));
+    if(session->transport_mode == SSH2_TRANSPORT_CALLBACK)
+        return ssh2_err(session, LIBSSH2_ERROR_BAD_USE,
+                        "Session uses a callback transport");
+    if(session->startup_state == ssh2_NB_state_idle) {
+        rc = session_prepare_socket(session, sock);
+        if(rc)
+            return rc;
+    }
+    BLOCK_ADJUST(rc, session, session_startup(session));
 
     return rc;
+}
+
+int libssh2_session_handshake_callbacks(LIBSSH2_SESSION *session,
+                                        libssh2_send_callback *send_callback,
+                                        libssh2_recv_callback *recv_callback)
+{
+    if(!session)
+        return LIBSSH2_ERROR_BAD_USE;
+    if(session->transport_mode == SSH2_TRANSPORT_SOCKET ||
+       session->agent_handles || session->callback_active)
+        return ssh2_err(session, LIBSSH2_ERROR_BAD_USE,
+                        "Session is already in use");
+
+    if(!send_callback || !recv_callback || send_callback == ssh2_send ||
+       recv_callback == ssh2_recv)
+        return ssh2_err(session, LIBSSH2_ERROR_BAD_USE,
+                        "Supply both application transport callbacks");
+    if(session->transport_mode == SSH2_TRANSPORT_CALLBACK &&
+       (session->send_cb != send_callback ||
+        session->recv_cb != recv_callback))
+        return ssh2_err(session, LIBSSH2_ERROR_BAD_USE,
+                        "Cannot replace transport callbacks");
+    if(session->transport_mode == SSH2_TRANSPORT_UNSET) {
+        session->transport_mode = SSH2_TRANSPORT_CALLBACK;
+        session->transport_abstract = session->abstract;
+        session->send_cb = send_callback;
+        session->recv_cb = recv_callback;
+        session->socket_fd = LIBSSH2_INVALID_SOCKET;
+        session->api_block_mode = 0;
+        session->callback_handshake_result = LIBSSH2_ERROR_EAGAIN;
+    }
+    if(session->callback_handshake_result == LIBSSH2_ERROR_EAGAIN)
+        session->callback_handshake_result = session_startup(session);
+    return session->callback_handshake_result;
 }
 
 #ifndef LIBSSH2_NO_DEPRECATED
@@ -1038,7 +1136,8 @@ static int session_free(LIBSSH2_SESSION *session)
     ssh2_deb((session, LIBSSH2_TRACE_TRANS, "Extra packets left %d",
               packets_left));
 
-    if(session->socket_prev_blockstate) {
+    if(session->transport_mode != SSH2_TRANSPORT_CALLBACK &&
+       session->socket_prev_blockstate) {
         /* if the socket was previously blocking, put it back so */
         rc = session_nonblock(session->socket_fd, 0);
         if(rc)
@@ -1331,6 +1430,11 @@ int libssh2_session_flag(LIBSSH2_SESSION *session, int flag, int value)
 int ssh2_session_set_blocking(LIBSSH2_SESSION *session, int blocking)
 {
     int bl = session->api_block_mode;
+    if(blocking && session->transport_mode == SSH2_TRANSPORT_CALLBACK) {
+        ssh2_err(session, LIBSSH2_ERROR_BAD_USE,
+                 "Callback transports require nonblocking operations");
+        return bl;
+    }
     ssh2_deb((session, LIBSSH2_TRACE_CONN, "Setting blocking mode %s",
               blocking ? "ON" : "OFF"));
     session->api_block_mode = blocking ? 1 : 0;
@@ -1469,6 +1573,24 @@ static SSH2_INLINE int session_poll_listener_queued(LIBSSH2_LISTENER *listener)
     return ssh2_list_first(&listener->queue) ? 1 : 0;
 }
 
+static int poll_uses_callback_transport(LIBSSH2_POLLFD *fds, unsigned int nfds)
+{
+    unsigned int i;
+    for(i = 0; i < nfds; i++) {
+        LIBSSH2_SESSION *session = NULL;
+        if(fds[i].type == LIBSSH2_POLLFD_CHANNEL)
+            session = fds[i].fd.channel->session;
+        else if(fds[i].type == LIBSSH2_POLLFD_LISTENER)
+            session = fds[i].fd.listener->session;
+        if(session && session->transport_mode == SSH2_TRANSPORT_CALLBACK) {
+            ssh2_err(session, LIBSSH2_ERROR_BAD_USE,
+                     "Application owns callback transport waits");
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /*
  * DEPRECATED, DO NOT USE!
  *
@@ -1483,6 +1605,9 @@ int libssh2_poll(LIBSSH2_POLLFD *fds, unsigned int nfds, long timeout_ms)
     struct pollfd sockets_stack[256];
     struct pollfd *sockets_heap = NULL;
     struct pollfd *sockets;
+
+    if(poll_uses_callback_transport(fds, nfds))
+        return -1;
 
     if(nfds > 256) {
         sockets = sockets_heap = calloc(nfds, sizeof(struct pollfd));
@@ -1531,6 +1656,9 @@ int libssh2_poll(LIBSSH2_POLLFD *fds, unsigned int nfds, long timeout_ms)
     LIBSSH2_SESSION *session = NULL;
     libssh2_socket_t maxfd = 0;
     fd_set rfds, wfds;
+
+    if(poll_uses_callback_transport(fds, nfds))
+        return -1;
 
     FD_ZERO(&rfds);
     FD_ZERO(&wfds);
