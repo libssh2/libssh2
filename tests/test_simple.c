@@ -41,6 +41,10 @@
 #include <string.h>
 #include <stdlib.h>  /* for atoi() */
 
+#ifdef HAVE_UNISTD_H
+#include <unistd.h>
+#endif
+
 static int test_ssh2_base64_decode(LIBSSH2_SESSION *session)
 {
     char *data;
@@ -768,6 +772,36 @@ static int test_transport_empty_payload(void)
     return err > 0;
 }
 
+#if defined(HAVE_SYS_UN_H) && defined(MSG_NOSIGNAL) && !defined(_WIN32)
+static int test_banner_send_error(void)
+{
+    LIBSSH2_SESSION *session;
+    int sockets[2];
+    int rc;
+
+    /* !checksrc! disable BANNEDFUNC 1 */
+    if(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets)) {
+        perror("socketpair");
+        return 1;
+    }
+    close(sockets[1]);
+    session = libssh2_session_init();
+    if(!session) {
+        close(sockets[0]);
+        return 1;
+    }
+    rc = libssh2_session_handshake(session, sockets[0]);
+    libssh2_session_free(session);
+    close(sockets[0]);
+    if(rc != LIBSSH2_ERROR_BANNER_SEND) {
+        fprintf(stderr, "banner send: rc=%d (want %d)\n",
+                rc, LIBSSH2_ERROR_BANNER_SEND);
+        return 1;
+    }
+    return 0;
+}
+#endif
+
 int main(int argc, char *argv[])
 {
     LIBSSH2_SESSION *session;
@@ -803,6 +837,9 @@ int main(int argc, char *argv[])
 #endif
 
     rc |= test_transport_empty_payload();
+#if defined(HAVE_SYS_UN_H) && defined(MSG_NOSIGNAL) && !defined(_WIN32)
+    rc |= test_banner_send_error();
+#endif
 
     libssh2_session_free(session);
 

@@ -256,7 +256,7 @@ static int session_banner_send(LIBSSH2_SESSION *session)
         }
         session->banner_TxRx_state = ssh2_NB_state_idle;
         session->banner_TxRx_total_send = 0;
-        return LIBSSH2_ERROR_SOCKET_RECV;
+        return LIBSSH2_ERROR_BANNER_SEND;
     }
 
     /* Set the state back to idle */
