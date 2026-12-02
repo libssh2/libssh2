@@ -67,6 +67,19 @@ static int test_ssh2_base64_decode(LIBSSH2_SESSION *session)
     return 0;
 }
 
+static int test_session_blocking(LIBSSH2_SESSION *session)
+{
+    int blocking;
+    for(blocking = -1; blocking <= 2; blocking++) {
+        libssh2_session_set_blocking(session, blocking);
+        if(libssh2_session_get_blocking(session) != (blocking ? 1 : 0)) {
+            fprintf(stderr, "unexpected blocking mode for %d\n", blocking);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int test_knownhost_ipv6_case(LIBSSH2_SESSION *session,
                                     const char *stored,
                                     const char *checked,
@@ -822,6 +835,7 @@ int main(int argc, char *argv[])
     }
 
     rc = test_ssh2_base64_decode(session);
+    rc |= test_session_blocking(session);
     rc |= test_knownhost_ipv6(session);
     rc |= test_ssh2_dh_validate();
     rc |= test_ssh2_bn_from_bin();
