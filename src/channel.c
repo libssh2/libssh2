@@ -1814,7 +1814,7 @@ unsigned long libssh2_channel_receive_window_adjust(LIBSSH2_CHANNEL *channel,
                                                     unsigned long adjustment,
                                                     unsigned char force)
 {
-    unsigned int window;
+    unsigned int window = 0;
     int rc;
 
     if(!channel)

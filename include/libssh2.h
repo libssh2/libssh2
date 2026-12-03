@@ -607,6 +607,12 @@ LIBSSH2_API int libssh2_banner_set(LIBSSH2_SESSION *session,
 LIBSSH2_DEPRECATED(1.2.8, "Use libssh2_session_handshake()")
 LIBSSH2_API int libssh2_session_startup(LIBSSH2_SESSION *session, int sock);
 #endif
+typedef LIBSSH2_SEND_FUNC(libssh2_send_callback);
+typedef LIBSSH2_RECV_FUNC(libssh2_recv_callback);
+
+LIBSSH2_API int libssh2_session_handshake_callbacks(
+    LIBSSH2_SESSION *session, libssh2_send_callback *send_callback,
+    libssh2_recv_callback *recv_callback);
 LIBSSH2_API int libssh2_session_handshake(LIBSSH2_SESSION *session,
                                           libssh2_socket_t sock);
 LIBSSH2_API int libssh2_session_disconnect_ex(LIBSSH2_SESSION *session,

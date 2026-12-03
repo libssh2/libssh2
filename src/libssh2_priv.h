@@ -278,10 +278,15 @@ struct iovec {
 #define SSH2_RECV_FD(session, fd, buffer, length, flags) \
     (session)->recv_cb(fd, buffer, length, flags, &(session)->abstract)
 
+ssize_t ssh2_session_send(LIBSSH2_SESSION *session, const void *buffer,
+                          size_t length, int flags);
+ssize_t ssh2_session_recv(LIBSSH2_SESSION *session, void *buffer,
+                          size_t length, int flags);
+
 #define SSH2_SEND(session, buffer, length, flags) \
-    SSH2_SEND_FD(session, (session)->socket_fd, buffer, length, flags)
+    ssh2_session_send(session, buffer, length, flags)
 #define SSH2_RECV(session, buffer, length, flags) \
-    SSH2_RECV_FD(session, (session)->socket_fd, buffer, length, flags)
+    ssh2_session_recv(session, buffer, length, flags)
 
 /* non-blocking states */
 typedef enum {
@@ -743,6 +748,14 @@ struct _LIBSSH2_SESSION {
 
     /* this is set to TRUE if a blocking API behavior is requested */
     int api_block_mode;
+    enum {
+        SSH2_TRANSPORT_UNSET, SSH2_TRANSPORT_SOCKET, SSH2_TRANSPORT_CALLBACK
+    } transport_mode;
+    size_t agent_handles;
+    int callback_handshake_result;
+    void *transport_abstract;
+    int callback_active;
+    int callback_send_error;
 
     /* Timeout used when blocking API behavior is active */
     long api_timeout_ms;
