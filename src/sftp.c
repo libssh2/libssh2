@@ -154,11 +154,57 @@ static int sftp_zombie_request_add(LIBSSH2_SFTP *sftp, uint32_t request_id)
 /*
  * Add a packet to the SFTP packet brigade
  */
+/* Read a uint32_t at offset 5 (after type and request_id) */
+static int sftp_packet_read_u32(unsigned char *data, size_t data_len,
+                                uint32_t *out)
+{
+    struct string_buf buf;
+
+    ssh2_string_buf_init(&buf, data, data_len);
+    if(ssh2_skip_bytes(&buf, 5) || ssh2_get_u32(&buf, out))
+        return -1;
+
+    return 0;
+}
+
+static int sftp_parse_statvfs(unsigned char *data, size_t data_len,
+                              LIBSSH2_SFTP_STATVFS *st)
+{
+    LIBSSH2_SFTP_STATVFS parsed;
+    struct string_buf buf;
+    libssh2_uint64_t flag = 0;
+
+    memset(&parsed, 0, sizeof(parsed));
+    ssh2_string_buf_init(&buf, data, data_len);
+    if(ssh2_skip_bytes(&buf, 5) ||
+       ssh2_get_u64(&buf, &parsed.f_bsize) ||
+       ssh2_get_u64(&buf, &parsed.f_frsize) ||
+       ssh2_get_u64(&buf, &parsed.f_blocks) ||
+       ssh2_get_u64(&buf, &parsed.f_bfree) ||
+       ssh2_get_u64(&buf, &parsed.f_bavail) ||
+       ssh2_get_u64(&buf, &parsed.f_files) ||
+       ssh2_get_u64(&buf, &parsed.f_ffree) ||
+       ssh2_get_u64(&buf, &parsed.f_favail) ||
+       ssh2_get_u64(&buf, &parsed.f_fsid) ||
+       ssh2_get_u64(&buf, &flag) ||
+       ssh2_get_u64(&buf, &parsed.f_namemax))
+        return -1;
+
+    parsed.f_flag = (flag & SSH_FXE_STATVFS_ST_RDONLY)
+        ? LIBSSH2_SFTP_ST_RDONLY : 0;
+    parsed.f_flag |= (flag & SSH_FXE_STATVFS_ST_NOSUID)
+        ? LIBSSH2_SFTP_ST_NOSUID : 0;
+    *st = parsed;
+
+    return 0;
+}
+
 static int sftp_packet_add(LIBSSH2_SFTP *sftp,
                            unsigned char *data, size_t data_len)
 {
     LIBSSH2_SESSION *session = sftp->channel->session;
     struct sftp_packet *packet;
+    struct string_buf hdr;
     uint32_t request_id;
 
     if(data_len < 5)
@@ -209,7 +255,12 @@ static int sftp_packet_add(LIBSSH2_SFTP *sftp,
                         "Out of sync with the world");
     }
 
-    request_id = ssh2_ntohu32(&data[1]);
+    ssh2_string_buf_init(&hdr, data, data_len);
+    if(ssh2_skip_bytes(&hdr, 1) || ssh2_get_u32(&hdr, &request_id)) {
+        sftp->last_errno = LIBSSH2_FX_OK;
+        return ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
+                        "Too small SFTP packet");
+    }
 
     ssh2_deb((session, LIBSSH2_TRACE_SFTP, "Received packet id %u",
               request_id));
@@ -276,6 +327,10 @@ static int sftp_packet_read(LIBSSH2_SFTP *sftp)
         SSH2_FALLTHROUGH();
     default:
         if(!packet) {
+            struct string_buf hdr;
+            uint32_t partial_len;
+            unsigned char ptype;
+
             /* only do this if there is not already a packet buffer allocated
                to use */
 
@@ -303,9 +358,13 @@ static int sftp_packet_read(LIBSSH2_SFTP *sftp)
                 return LIBSSH2_ERROR_EAGAIN;
 
             /* parse SFTP packet header */
-            sftp->partial_len = ssh2_ntohu32(sftp->packet_header);
-            packet_type = sftp->packet_header[4];
-            request_id = ssh2_ntohu32(sftp->packet_header + 5);
+            ssh2_string_buf_init(&hdr, sftp->packet_header,
+                                 sizeof(sftp->packet_header));
+            (void)ssh2_get_u32(&hdr, &partial_len);
+            (void)ssh2_get_byte(&hdr, &ptype);
+            (void)ssh2_get_u32(&hdr, &request_id);
+            packet_type = ptype;
+            sftp->partial_len = partial_len;
 
             /* make sure we do not proceed if the packet size is unreasonably
                large */
@@ -1224,6 +1283,7 @@ static LIBSSH2_SFTP_HANDLE *sftp_open(LIBSSH2_SFTP *sftp,
             SSH_FXP_HANDLE, SSH_FXP_STATUS
         };
         size_t data_len = 0;
+        uint32_t hlen = 0;
         unsigned char *data;
         rc = sftp_packet_requirev(sftp, 2, fopen_responses,
                                   sftp->open_request_id, &data,
@@ -1252,15 +1312,16 @@ static LIBSSH2_SFTP_HANDLE *sftp_open(LIBSSH2_SFTP *sftp,
            HANDLE so we need to properly deal with that. */
         if(data[0] == SSH_FXP_STATUS) {
             int badness = 1;
+            uint32_t errcode = 0;
 
-            if(data_len < 9) {
+            if(sftp_packet_read_u32(data, data_len, &errcode)) {
                 ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
                          "Too small FXP_STATUS");
                 SSH2_FREE(session, data);
                 return NULL;
             }
 
-            sftp->last_errno = ssh2_ntohu32(data + 5);
+            sftp->last_errno = errcode;
 
             if(LIBSSH2_FX_OK == sftp->last_errno) {
                 ssh2_deb((session, LIBSSH2_TRACE_SFTP, "got HANDLE FXOK"));
@@ -1315,7 +1376,14 @@ static LIBSSH2_SFTP_HANDLE *sftp_open(LIBSSH2_SFTP *sftp,
         fp->handle_type = open_file ? LIBSSH2_SFTP_HANDLE_FILE :
             LIBSSH2_SFTP_HANDLE_DIR;
 
-        fp->handle_len = ssh2_ntohu32(data + 5);
+        if(sftp_packet_read_u32(data, data_len, &hlen)) {
+            SSH2_FREE(session, fp);
+            SSH2_FREE(session, data);
+            ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
+                     "Too small FXP_HANDLE");
+            return NULL;
+        }
+        fp->handle_len = hlen;
         if(fp->handle_len > SFTP_HANDLE_MAXLEN)
             /* SFTP does not allow handles longer than 256 characters */
             fp->handle_len = SFTP_HANDLE_MAXLEN;
@@ -1651,7 +1719,11 @@ static ssize_t sftp_read(LIBSSH2_SFTP_HANDLE *handle,
                    got an error or we are at end of file */
                 sftp_packetlist_flush(handle);
 
-                rc32 = ssh2_ntohu32(data + 5);
+                if(sftp_packet_read_u32(data, data_len, &rc32)) {
+                    SSH2_FREE(session, data);
+                    return ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
+                                    "SFTP Protocol Error: short response");
+                }
                 SSH2_FREE(session, data);
 
                 if(rc32 == LIBSSH2_FX_EOF) {
@@ -1676,8 +1748,8 @@ static ssize_t sftp_read(LIBSSH2_SFTP_HANDLE *handle,
                                     "Read Packet At Unexpected Offset");
                 }
 
-                rc32 = ssh2_ntohu32(data + 5);
-                if(rc32 > (data_len - 9)) {
+                if(sftp_packet_read_u32(data, data_len, &rc32) ||
+                   rc32 > (data_len - 9)) {
                     SSH2_FREE(session, data);
                     return ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
                                     "SFTP Protocol badness");
@@ -1805,73 +1877,44 @@ static ssize_t sftp_readdir(LIBSSH2_SFTP_HANDLE *handle, char *buffer,
              * feed it back from the buffer
              */
             LIBSSH2_SFTP_ATTRIBUTES attrs_dummy;
-            size_t real_longentry_len;
-            size_t real_filename_len;
             size_t filename_len;
             size_t longentry_len;
             size_t names_packet_len = handle->u.dir.names_packet_len;
             ssize_t attr_len = 0;
+            struct string_buf buf;
+            unsigned char *fname = NULL, *lentry = NULL;
 
-            if(names_packet_len >= 4) {
-                s = (unsigned char *)handle->u.dir.next_name;
-                real_filename_len = ssh2_ntohu32(s);
-                s += 4;
-                names_packet_len -= 4;
-            }
-            else {
+            ssh2_string_buf_init(&buf,
+                                 (unsigned char *)handle->u.dir.next_name,
+                                 names_packet_len);
+            if(ssh2_get_string(&buf, &fname, &filename_len) ||
+               filename_len >= buffer_maxlen) {
                 filename_len = (size_t)LIBSSH2_ERROR_PROTO;
                 goto end;
             }
 
-            filename_len = real_filename_len;
-            if(filename_len >= buffer_maxlen) {
-                filename_len = (size_t)LIBSSH2_ERROR_PROTO;
-                goto end;
-            }
+            if(filename_len)
+                memcpy(buffer, fname, filename_len);
+            buffer[filename_len] = '\0'; /* null-terminate */
 
-            if(buffer_maxlen >= filename_len &&
-               names_packet_len >= filename_len) {
-                memcpy(buffer, s, filename_len);
-                buffer[filename_len] = '\0'; /* null-terminate */
-                s += real_filename_len;
-                names_packet_len -= real_filename_len;
-            }
-            else {
-                filename_len = (size_t)LIBSSH2_ERROR_PROTO;
-                goto end;
-            }
-
-            if(names_packet_len >= 4) {
-                real_longentry_len = ssh2_ntohu32(s);
-                s += 4;
-                names_packet_len -= 4;
-            }
-            else {
+            if(ssh2_get_string(&buf, &lentry, &longentry_len)) {
                 filename_len = (size_t)LIBSSH2_ERROR_PROTO;
                 goto end;
             }
 
             if(longentry && longentry_maxlen > 1) {
-                longentry_len = real_longentry_len;
-
-                if(longentry_len >= longentry_maxlen ||
-                   longentry_len > names_packet_len) {
+                if(longentry_len >= longentry_maxlen) {
                     filename_len = (size_t)LIBSSH2_ERROR_PROTO;
                     goto end;
                 }
 
-                memcpy(longentry, s, longentry_len);
+                if(longentry_len)
+                    memcpy(longentry, lentry, longentry_len);
                 longentry[longentry_len] = '\0'; /* null-terminate */
             }
 
-            if(real_longentry_len <= names_packet_len) {
-                s += real_longentry_len;
-                names_packet_len -= real_longentry_len;
-            }
-            else {
-                filename_len = (size_t)LIBSSH2_ERROR_PROTO;
-                goto end;
-            }
+            s = buf.dataptr;
+            names_packet_len = ssh2_string_buf_left(&buf);
 
             if(attrs)
                 memset(attrs, 0, sizeof(LIBSSH2_SFTP_ATTRIBUTES));
@@ -1963,8 +2006,13 @@ end:
     }
 
     if(data[0] == SSH_FXP_STATUS) {
-        unsigned int rerrno;
-        rerrno = ssh2_ntohu32(data + 5);
+        uint32_t rerrno = 0;
+        if(sftp_packet_read_u32(data, data_len, &rerrno)) {
+            SSH2_FREE(session, data);
+            sftp->readdir_state = ssh2_NB_state_idle;
+            return ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
+                            "SFTP Protocol Error: short response");
+        }
         SSH2_FREE(session, data);
         if(rerrno == LIBSSH2_FX_EOF) {
             sftp->readdir_state = ssh2_NB_state_idle;
@@ -1980,7 +2028,11 @@ end:
 
     sftp->readdir_state = ssh2_NB_state_idle;
 
-    num_names = ssh2_ntohu32(data + 5);
+    if(sftp_packet_read_u32(data, data_len, &num_names)) {
+        SSH2_FREE(session, data);
+        return ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
+                        "SFTP Protocol Error: short response");
+    }
     ssh2_deb((session, LIBSSH2_TRACE_SFTP, "%u entries returned", num_names));
     if(!num_names) {
         SSH2_FREE(session, data);
@@ -2199,7 +2251,11 @@ static ssize_t sftp_write(LIBSSH2_SFTP_HANDLE *handle, const char *buffer,
                 return rc;
             }
 
-            retcode = ssh2_ntohu32(data + 5);
+            if(sftp_packet_read_u32(data, data_len, &retcode)) {
+                SSH2_FREE(session, data);
+                return ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
+                                "SFTP Protocol Error: short response");
+            }
             SSH2_FREE(session, data);
 
             sftp->last_errno = retcode;
@@ -2351,7 +2407,11 @@ static int sftp_fsync(LIBSSH2_SFTP_HANDLE *handle)
 
     sftp->fsync_state = ssh2_NB_state_idle;
 
-    retcode = ssh2_ntohu32(data + 5);
+    if(sftp_packet_read_u32(data, data_len, &retcode)) {
+        SSH2_FREE(session, data);
+        return ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
+                        "SFTP Protocol Error: short response");
+    }
     SSH2_FREE(session, data);
 
     if(retcode != LIBSSH2_FX_OK) {
@@ -2451,9 +2511,13 @@ static int sftp_fstat(LIBSSH2_SFTP_HANDLE *handle,
     sftp->fstat_state = ssh2_NB_state_idle;
 
     if(data[0] == SSH_FXP_STATUS) {
-        uint32_t retcode;
+        uint32_t retcode = 0;
 
-        retcode = ssh2_ntohu32(data + 5);
+        if(sftp_packet_read_u32(data, data_len, &retcode)) {
+            SSH2_FREE(session, data);
+            return ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
+                            "SFTP Protocol Error: short response");
+        }
         SSH2_FREE(session, data);
         if(retcode == LIBSSH2_FX_OK) {
             if(!setstat)
@@ -2635,14 +2699,21 @@ static int sftp_close_handle(LIBSSH2_SFTP_HANDLE *handle)
            happened for which we should have set an error code */
         assert(rc);
     else {
-        uint32_t retcode = ssh2_ntohu32(data + 5);
-        SSH2_FREE(session, data);
+        uint32_t retcode = 0;
 
-        if(retcode != LIBSSH2_FX_OK) {
-            sftp->last_errno = retcode;
-            handle->close_state = ssh2_NB_state_idle;
+        if(sftp_packet_read_u32(data, data_len, &retcode)) {
+            SSH2_FREE(session, data);
             rc = ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
-                          "SFTP Protocol Error");
+                          "SFTP Protocol Error: short response");
+        }
+        else {
+            SSH2_FREE(session, data);
+
+            if(retcode != LIBSSH2_FX_OK) {
+                sftp->last_errno = retcode;
+                rc = ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
+                              "SFTP Protocol Error");
+            }
         }
     }
 
@@ -2755,7 +2826,11 @@ static int sftp_unlink(LIBSSH2_SFTP *sftp,
 
     sftp->unlink_state = ssh2_NB_state_idle;
 
-    retcode = ssh2_ntohu32(data + 5);
+    if(sftp_packet_read_u32(data, data_len, &retcode)) {
+        SSH2_FREE(session, data);
+        return ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
+                        "SFTP Protocol Error: short response");
+    }
     SSH2_FREE(session, data);
 
     if(retcode == LIBSSH2_FX_OK)
@@ -2794,6 +2869,7 @@ static int sftp_rename(LIBSSH2_SFTP *sftp,
     LIBSSH2_SESSION *session = channel->session;
     size_t data_len = 0;
     int retcode;
+    uint32_t status = 0;
     uint32_t packet_len;
     unsigned char *data = NULL;
     ssize_t rc;
@@ -2871,10 +2947,14 @@ static int sftp_rename(LIBSSH2_SFTP *sftp,
 
     sftp->rename_state = ssh2_NB_state_idle;
 
-    retcode = ssh2_ntohu32(data + 5);
+    if(sftp_packet_read_u32(data, data_len, &status)) {
+        SSH2_FREE(session, data);
+        return ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
+                        "SFTP Protocol Error: short response");
+    }
+    retcode = (int)status;
+    sftp->last_errno = status;
     SSH2_FREE(session, data);
-
-    sftp->last_errno = retcode;
 
     /* now convert the SFTP error code to libssh2 return code or error
        message */
@@ -3017,7 +3097,11 @@ static int sftp_posix_rename(LIBSSH2_SFTP *sftp, const char *source_filename,
 
     sftp->posix_rename_state = ssh2_NB_state_idle;
 
-    retcode = ssh2_ntohu32(data + 5);
+    if(sftp_packet_read_u32(data, data_len, &retcode)) {
+        SSH2_FREE(session, data);
+        return ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
+                        "SFTP Protocol Error: short response");
+    }
     SSH2_FREE(session, data);
 
     if(retcode != LIBSSH2_FX_OK) {
@@ -3064,7 +3148,6 @@ static int sftp_fstatvfs(LIBSSH2_SFTP_HANDLE *handle, LIBSSH2_SFTP_STATVFS *st)
     uint32_t packet_len;
     unsigned char *packet, *s, *data = NULL;
     ssize_t rc;
-    unsigned int flag;
 
     /* 17 = packet_len(4) + packet_type(1) + request_id(4) + ext_len(4)
        + handle_len (4) */
@@ -3135,39 +3218,27 @@ static int sftp_fstatvfs(LIBSSH2_SFTP_HANDLE *handle, LIBSSH2_SFTP_STATVFS *st)
     }
 
     if(data[0] == SSH_FXP_STATUS) {
-        uint32_t retcode = ssh2_ntohu32(data + 5);
+        uint32_t retcode = 0;
+
         sftp->fstatvfs_state = ssh2_NB_state_idle;
+        if(sftp_packet_read_u32(data, data_len, &retcode)) {
+            SSH2_FREE(session, data);
+            return ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
+                            "SFTP Protocol Error: short response");
+        }
         SSH2_FREE(session, data);
         sftp->last_errno = retcode;
         return ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
                         "SFTP Protocol Error");
     }
 
-    if(data_len < 93) {
+    sftp->fstatvfs_state = ssh2_NB_state_idle;
+
+    if(sftp_parse_statvfs(data, data_len, st)) {
         SSH2_FREE(session, data);
-        sftp->fstatvfs_state = ssh2_NB_state_idle;
         return ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
                         "SFTP Protocol Error: short response");
     }
-
-    sftp->fstatvfs_state = ssh2_NB_state_idle;
-
-    st->f_bsize = ssh2_ntohu64(data + 5);
-    st->f_frsize = ssh2_ntohu64(data + 13);
-    st->f_blocks = ssh2_ntohu64(data + 21);
-    st->f_bfree = ssh2_ntohu64(data + 29);
-    st->f_bavail = ssh2_ntohu64(data + 37);
-    st->f_files = ssh2_ntohu64(data + 45);
-    st->f_ffree = ssh2_ntohu64(data + 53);
-    st->f_favail = ssh2_ntohu64(data + 61);
-    st->f_fsid = ssh2_ntohu64(data + 69);
-    flag = (unsigned int)ssh2_ntohu64(data + 77);
-    st->f_namemax = ssh2_ntohu64(data + 85);
-
-    st->f_flag = (flag & SSH_FXE_STATVFS_ST_RDONLY)
-        ? LIBSSH2_SFTP_ST_RDONLY : 0;
-    st->f_flag |= (flag & SSH_FXE_STATVFS_ST_NOSUID)
-        ? LIBSSH2_SFTP_ST_NOSUID : 0;
 
     SSH2_FREE(session, data);
     return 0;
@@ -3205,7 +3276,6 @@ static int sftp_statvfs(LIBSSH2_SFTP *sftp,
     uint32_t packet_len;
     unsigned char *packet, *s, *data = NULL;
     ssize_t rc;
-    unsigned int flag;
 
     /* 17 = packet_len(4) + packet_type(1) + request_id(4) + ext_len(4)
        + path_len (4) */
@@ -3276,39 +3346,27 @@ static int sftp_statvfs(LIBSSH2_SFTP *sftp,
     }
 
     if(data[0] == SSH_FXP_STATUS) {
-        uint32_t retcode = ssh2_ntohu32(data + 5);
+        uint32_t retcode = 0;
+
         sftp->statvfs_state = ssh2_NB_state_idle;
+        if(sftp_packet_read_u32(data, data_len, &retcode)) {
+            SSH2_FREE(session, data);
+            return ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
+                            "SFTP Protocol Error: short response");
+        }
         SSH2_FREE(session, data);
         sftp->last_errno = retcode;
         return ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
                         "SFTP Protocol Error");
     }
 
-    if(data_len < 93) {
+    sftp->statvfs_state = ssh2_NB_state_idle;
+
+    if(sftp_parse_statvfs(data, data_len, st)) {
         SSH2_FREE(session, data);
-        sftp->statvfs_state = ssh2_NB_state_idle;
         return ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
                         "SFTP Protocol Error: short response");
     }
-
-    sftp->statvfs_state = ssh2_NB_state_idle;
-
-    st->f_bsize = ssh2_ntohu64(data + 5);
-    st->f_frsize = ssh2_ntohu64(data + 13);
-    st->f_blocks = ssh2_ntohu64(data + 21);
-    st->f_bfree = ssh2_ntohu64(data + 29);
-    st->f_bavail = ssh2_ntohu64(data + 37);
-    st->f_files = ssh2_ntohu64(data + 45);
-    st->f_ffree = ssh2_ntohu64(data + 53);
-    st->f_favail = ssh2_ntohu64(data + 61);
-    st->f_fsid = ssh2_ntohu64(data + 69);
-    flag = (unsigned int)ssh2_ntohu64(data + 77);
-    st->f_namemax = ssh2_ntohu64(data + 85);
-
-    st->f_flag = (flag & SSH_FXE_STATVFS_ST_RDONLY)
-        ? LIBSSH2_SFTP_ST_RDONLY : 0;
-    st->f_flag |= (flag & SSH_FXE_STATVFS_ST_NOSUID)
-        ? LIBSSH2_SFTP_ST_NOSUID : 0;
 
     SSH2_FREE(session, data);
     return 0;
@@ -3420,7 +3478,11 @@ static int sftp_mkdir(LIBSSH2_SFTP *sftp,
 
     sftp->mkdir_state = ssh2_NB_state_idle;
 
-    retcode = ssh2_ntohu32(data + 5);
+    if(sftp_packet_read_u32(data, data_len, &retcode)) {
+        SSH2_FREE(session, data);
+        return ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
+                        "SFTP Protocol Error: short response");
+    }
     SSH2_FREE(session, data);
 
     if(retcode == LIBSSH2_FX_OK) {
@@ -3520,7 +3582,11 @@ static int sftp_rmdir(LIBSSH2_SFTP *sftp, const char *path,
 
     sftp->rmdir_state = ssh2_NB_state_idle;
 
-    retcode = ssh2_ntohu32(data + 5);
+    if(sftp_packet_read_u32(data, data_len, &retcode)) {
+        SSH2_FREE(session, data);
+        return ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
+                        "SFTP Protocol Error: short response");
+    }
     SSH2_FREE(session, data);
 
     if(retcode == LIBSSH2_FX_OK)
@@ -3642,9 +3708,13 @@ static int sftp_stat(LIBSSH2_SFTP *sftp,
     sftp->stat_state = ssh2_NB_state_idle;
 
     if(data[0] == SSH_FXP_STATUS) {
-        uint32_t retcode;
+        uint32_t retcode = 0;
 
-        retcode = ssh2_ntohu32(data + 5);
+        if(sftp_packet_read_u32(data, data_len, &retcode)) {
+            SSH2_FREE(session, data);
+            return ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
+                            "SFTP Protocol Error: short response");
+        }
         SSH2_FREE(session, data);
         if(retcode == LIBSSH2_FX_OK) {
             memset(attrs, 0, sizeof(LIBSSH2_SFTP_ATTRIBUTES));

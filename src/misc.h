@@ -153,6 +153,9 @@ void *ssh2_calloc(LIBSSH2_SESSION *session, size_t size);
 
 struct string_buf *ssh2_string_buf_new(LIBSSH2_SESSION *session);
 void ssh2_string_buf_free(LIBSSH2_SESSION *session, struct string_buf *buf);
+void ssh2_string_buf_init(struct string_buf *buf, unsigned char *data,
+                          size_t len);
+size_t ssh2_string_buf_left(const struct string_buf *buf);
 int ssh2_get_boolean(struct string_buf *buf, unsigned char *out);
 int ssh2_get_byte(struct string_buf *buf, unsigned char *out);
 int ssh2_get_u32(struct string_buf *buf, uint32_t *out);
@@ -161,6 +164,7 @@ int ssh2_match_string(struct string_buf *buf, const char *match);
 int ssh2_get_chars(struct string_buf *buf, char **outbuf, size_t *outlen);
 int ssh2_get_string(struct string_buf *buf, unsigned char **outbuf,
                     size_t *outlen);
+int ssh2_skip_bytes(struct string_buf *buf, size_t len);
 int ssh2_copy_string(LIBSSH2_SESSION *session, struct string_buf *buf,
                      unsigned char **outbuf, size_t *outlen);
 int ssh2_get_bignum_bytes(struct string_buf *buf, unsigned char **outbuf,
