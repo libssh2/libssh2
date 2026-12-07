@@ -2879,27 +2879,27 @@ static const struct kex_method kex_method_strict_client_extension = {
 
 static const struct kex_method *kex_methods[] = {
 #if LIBSSH2_MLKEM
+#if LIBSSH2_ECDSA
+    &kex_method_ssh_mlkem1024_nistp384_sha384,
+    &kex_method_ssh_mlkem768_nistp256_sha256,
+#endif
 #if LIBSSH2_ED25519
     &kex_method_ssh_mlkem768_x25519_sha256,
 #endif
-#if LIBSSH2_ECDSA
-    &kex_method_ssh_mlkem768_nistp256_sha256,
-    &kex_method_ssh_mlkem1024_nistp384_sha384,
-#endif
 #endif /* LIBSSH2_MLKEM */
+#if LIBSSH2_ECDSA
+    &kex_method_ecdh_sha2_nistp521,
+    &kex_method_ecdh_sha2_nistp384,
+    &kex_method_ecdh_sha2_nistp256,
+#endif
 #if LIBSSH2_ED25519
     &kex_method_ssh_curve25519_sha256,
     &kex_method_ssh_curve25519_sha256_libssh,
 #endif
-#if LIBSSH2_ECDSA
-    &kex_method_ecdh_sha2_nistp256,
-    &kex_method_ecdh_sha2_nistp384,
-    &kex_method_ecdh_sha2_nistp521,
-#endif
-    &kex_method_diffie_hellman_group_exchange_sha256,
-    &kex_method_diffie_hellman_group16_sha512,
     &kex_method_diffie_hellman_group18_sha512,
+    &kex_method_diffie_hellman_group16_sha512,
     &kex_method_diffie_hellman_group14_sha256,
+    &kex_method_diffie_hellman_group_exchange_sha256,
 #ifdef LIBSSH2_KEX_SHA1_ENABLE
     &kex_method_diffie_hellman_group14_sha1,
     &kex_method_diffie_hellman_group1_sha1,
