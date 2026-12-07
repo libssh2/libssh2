@@ -61,6 +61,7 @@ Deprecation notices:
 
 This release includes the following enhancements and bugfixes:
 
+- agent: raise the agent reply cap to 256 KiB (2310526e #2738 #2737)
 - agent: add NULL guards to all public `libssh2_agent_*()` API functions (1f977e77 #2635)
 - agent: fix potential infinite loop while receiving data from SSH agent (d0a0210b #2414)
 - agent: fix unused macro compiler warnings in UWP non-unity builds (0e2bc3d6 #2325 #2313)
@@ -88,6 +89,8 @@ This release includes the following enhancements and bugfixes:
 - agent: fix error code on agent recv error (42669040 #1710)
 - agent: fix byte amount copied for method in libssh2_agent_sign (9136cc76 #1603)
 - agent: merge `agent_win.c` into the main source (ddc4cf34 #941 follow: 4f0f4bff)
+- appveyor: tidy up browser update removal, keep a copy of the preinstalled cert bundles (e75fa9a5 #2728 #2719)
+- appveyor: remove bad preinstalled certs, use newer curl for downloads (373022ad #2719)
 - appveyor: skip docker bridge initialization when unused (4a50a549 #2711 #2070 #2055 #2051)
 - appveyor: neuter browser auto-updaters to improve build perf (cont.) (6651bf21 #2710 #2703)
 - appveyor: neuter browser auto-updaters to improve build perf (a1818214 #2703)
@@ -114,6 +117,7 @@ This release includes the following enhancements and bugfixes:
 - badwords: add checker script, fix issues found (9538c99f #1959)
 - BINDINGS.md: drop binding link that is now a 404 (6f5fed72 #2695 #2686)
 - blowfish: drop unused macro guards (635dd1d4 #1937)
+- build: auto-detect `explicit_bzero()` in configure again (5c95bc1f #2722 #2455)
 - build: require ECC support in mbedTLS/OpenSSL/wolfSSL crypto backends (21d8e7cf #2519)
 - build: assume POSIX `gettimeofday()` in fallback codepath, stop detecting it (8563c383 #2485 #2494 #2493 #2491 #2490 #2489 #2341)
 - build: assume `sys/socket.h` on non-Windows (a78e2c0c #2467)
@@ -143,6 +147,7 @@ This release includes the following enhancements and bugfixes:
 - build: disable warning `-Wunreachable-code-break` (4844e368 #1481 #1224 follow: 7ecc309c)
 - cd2nroff: move to scripts directory, sync with curl (e4c2b18f #1958)
 - chacha: silence `-Wuninitialized` with gcc-16+ (8dc705a8 #2107)
+- channel: eliminate redundant byte adjustments (7be4b001 #2727 GHSA-qjch-p85v-2w2r)
 - channel: add public API `libssh2_channel_has_exit_status()` (4dbbcf92 #2516 #2515 follow: 77bd3c12)
 - channel: fix refund bytes for DATA packets in `ssh2_channel_flush()` (15621fa9 #2158 #2020 follow: 4b8db8c1)
 - channel: fix state machine in `ssh2_channel_extended_data()` (f6a3f774 #2146)
@@ -272,6 +277,7 @@ This release includes the following enhancements and bugfixes:
 - crypt: fix length underflow on short chacha20-poly1305 packets (15257c08 #2389 GHSA-x4g5-mgfc-cxvv)
 - crypt: fix propagating `get_len()` error code in `ssh2_transport_read()` (12a8bda8 #2393 #2392 #1426 follow: 492bc543)
 - crypt: fix unused static function warnings when most crypto is disabled (a8dd5a2c #1981)
+- crypto: support size_t sizes in hash (WinCNG), hmac (wolfSSL) updates (397ac69b #2731 #2185)
 - crypto: make `ssh2_bn_from_bin()` init the bignum, drop `ssh2_bn_init_from_bin()` (13e1042b #2594 #2583)
 - crypto: fix `LIBSSH2_NO_RSA` to explicitly disable both RSA SHA1/SHA2 (2042863d #2565 #2539)
 - crypto: propagate `session` to key alloc/free functions, switch to SSH2 allocator (5ef9591d #2559)
@@ -341,6 +347,11 @@ This release includes the following enhancements and bugfixes:
 - example/x11: fix messages, buffer sizes, error handling (5b734389 #1886 follow: 32080def)
 - example/x11: fix/simplify node removal (8eaef7c7 #1867 follow: 32080def)
 - example/x11: free session/cleanup (bb3c6bbf #1762)
+- GHA: bump to NetBSD 11.1 (7dd3e137)
+- GHA: bump Actions (f50e689a #2747)
+- GHA: bump pip reuse from 6.2.0 to 6.3.0 (8f75cd10 #2746)
+- GHA: merge two Cygwin jobs into one (aaf7dbf2 #2733 #2732)
+- GHA: reduce number of macOS jobs while increasing build coverage (37fbdc3d #2732 #2698)
 - GHA: bump cygwin/cygwin-install-action from 6.1 to 7 (dbc798a5 #2704)
 - GHA: drop brew mitigation after macos runner update (2b05e087 #2701 #2694)
 - GHA: bump cross-platform-action, OpenBSD 8.0, NetBSD 10.2 (94629f16 #2699)
@@ -484,6 +495,7 @@ This release includes the following enhancements and bugfixes:
 - GHA/codeql: build C++ (fuzzer) code (c5434649 #2572)
 - GHA/codeql: limit cron job to the origin repository (1045cfd0 #1741)
 - GHA/curl: drop repeats, allow retries on fail (cdecc43c #2666 #2603 #2590 #2583)
+- GHA/dependabot: adjust cooldown days to comply with latest zizmor (365284ce)
 - GHA/dependabot: group updates, other tidy-ups (26a78929)
 - GHA/dependabot: minor fixes to prev (6c6ea30d #1724)
 - GHA/dependabot: fix Dockerfile path (d1ba043d #1724)
@@ -521,6 +533,8 @@ This release includes the following enhancements and bugfixes:
 - INSTALL-CMAKE: update minimum version and links, drop old cmake instructions (fd43ce89 #1873 #1839)
 - INSTALL-CMAKE: fixes build result directories (98cd10d1 #1617)
 - keepalive: verify if `session` is non-NULL (4c8ff933 #2345)
+- kex: defer cipher/MAC/comp swap to kex_finish on rekey (5a3462b1 #2681 #2412 #2407)
+- kex: do not match sudo KEX methods from server (22bba2ef #2707 GHSA-92x4-f995-pjxq)
 - kex: free mlkem-nistp hybrid shared secret on NEWKEYS EAGAIN (6cf2e3da #2670)
 - kex: clear buffers holding secrets (826fdb28 #2655 #2654 #2653 #1644)
 - kex: drop ML-KEM debug/trace code (9c731b2d #2651 #2633 #2259 #2227 #1644)
@@ -561,6 +575,7 @@ This release includes the following enhancements and bugfixes:
 - keys-generate.sh: group signed keys, drop newlines (e0595be5)
 - keys-generate.sh: allow overriding the username (4dad9717)
 - keys-generate.sh: create directories if missing (cdf94b8b)
+- knownhost: use `memcmp()` to compare host keys (44cd1c28 #2745 GHSA-vcj4-mjh7-vqrr)
 - knownhost: match equivalent IPv6 literals (dd47304a #2568 #1398)
 - knownhost: stop determining `keylen` if passed as zero in `libssh2_knownhost_add*()` (7b18532c #2364 #2363 #1641 follow: 4b991b23)
 - knownhost: fix OOB reads in `knownhost_line_hashed()`/`knownhost_add()` (102e4448 #2363)
@@ -592,6 +607,7 @@ This release includes the following enhancements and bugfixes:
 - libssh2_poll_channel_read: improve documentation on return values (9ece2b2b #1983 #1977)
 - libssh2_scp_recv2: fix stat struct type in man page prototype (91f3a05d #2508 follow: 6c84a426)
 - libssh2_scp_send, libssh2_scp_send_ex: add deprecation warning (70276045)
+- libssh2_session_get_blocking.md: fix to say non-zero instead of 1 (71de004c #2756 #2749)
 - libssh2_sign_sk: add `LIBSSH2_API` attribute, document availability (e0635ab4 #1965 #698 follow: ed439a29)
 - libssh2_trace.3: Update prototype (7495084b #1518 #1517)
 - libssh2_userauth_keyboard_interactive_ex.md: fix allocator requirement (59329f34 #2661 GHSA-p6p8-66vc-3f24 #2659 follow: d4aa801f follow: da653774)
@@ -667,6 +683,8 @@ This release includes the following enhancements and bugfixes:
 - openssh_fixture: increase `/proc/self/cgroup` read buffer (revert) (540f248c)
 - openssh_fixture: increase `/proc/self/cgroup` read buffer (826c9f09 #1688)
 - openssh_server: build container for arm64 also, fix Dockerfile for trixie (7d9d0f8d #2606)
+- openssl: return error for truncated sk-ecdsa private keys (e46fa4be #2687)
+- openssl: do not return an unwritten RSA signature on failure (b2816ba7 #2730)
 - openssl: fix two memory leaks in `ssh2_ecdh_gen_k()` with OpenSSL3+ (1d98e9be #2697 #2692 #1207 follow: b0ab005f)
 - openssl: drop redundant allocation and leak in `ssh2_ecdh_gen_k()` with OpenSSL3+ (40b1d803 #2696 #2692 #1207 follow: b0ab005f)
 - openssl: make `ssh2_bn_bytes()`/`ssh2_bn_bits()` return `size_t` (b766778c #2592)
@@ -762,6 +780,7 @@ This release includes the following enhancements and bugfixes:
 - packet: fix type mismatch in "reason code" (13a71451 #1706)
 - packet, sftp: replace `strlen()` on literals with `sizeof()` (2eeae1e0 #2432 #752 #2400 #2224 #1179 follow: 88a960a8 follow: bc4e619e)
 - packet.h: delete two orphan function prototypes (db8e79fa #2267)
+- pem: free cipher context on invalid padding in `ssh2_pem_parse()` (ba116d0e #2690)
 - pem: cap accepted KDF rounds in `pem_parse_data_openssh()` (5d27ee28 #2657 GHSA-vc97-vgww-qggv)
 - pem: reduce static scope, use more `sizeof()` (89fa7a94 #2441)
 - pem: fix to exactly match the legacy PEM crypt annotation header (e3a428b8 #2440 #2438 follow: 386e0122)
@@ -813,12 +832,15 @@ This release includes the following enhancements and bugfixes:
 - scp: drain long C-response basenames past fixed buffer (aa54fdd1 #2408 #1738)
 - scp: fix potentially dumping random memory to debug log in `scp_send()`/`scp_recv()` (f9f273b4 #2385 #2383)
 - scp: fix NULL dereference in path arg of send/recv (992dafbc #1625)
+- scripts: silence shellcheck 0.12.0 false positive and fix new SC2337 warnings (e9289599 #2753)
 - scripts: minor fixes and improvements (f2ec1f2f #2265)
 - scripts: move `maketgz`, `git2news.pl` from root to scripts directory (07ffced7 #1918)
 - scripts: fix shellcheck SC2046 warnings (f97fb271 #1739)
 - SECURITY.md: use GitHub PVR as the channel for security reports, drop email (505f7b2b #2413)
 - SECURITY.md: update with points not considered vulnerabilities (a6efe2bc #1835)
 - SECURITY.md: mention GitHub PVR as an option (5bd1baed #1664)
+- session: report banner send failures during handshake in `session_banner_send()` (cddb6a50)
+- session: reset custom banner on partial send (3bf32257 #2713 GHSA-6wx3-wj58-jhw3)
 - session: free keyboard-interactive state in `session_free()` (75b472cf #2517)
 - session: disable timeout when negative in `libssh2_poll()` `select` path (ac3f8fe2 #2356 #2341)
 - session: free kex buffers unconditionally in `libssh2_session_free()` (815aaf82 #2347 #1691)
@@ -831,6 +853,8 @@ This release includes the following enhancements and bugfixes:
 - session: null checks to quiet fuzzer (c090b696 #1556)
 - session_fixture: fix to skip AES-CBC/CTR tests if not supported or disabled (84cffeaf #2507)
 - session_fixture: re-enable algos disabled for mbedTLS, the issue is fixed now (571653ba #2446 #969 #793 #1758 follow: 7487dcf4 follow: 9ecb22da)
+- sftp: clear attributes on STATUS OK reply in `sftp_fstat()` (dd154670 #2729)
+- sftp: reject NAME reply to SYMLINK request in `sftp_symlink()` (6125bfe5 #2675)
 - sftp: fix double free after failed write in `sftp_mkdir()` (b9254798 #2706)
 - sftp: fix handling unexpected EOF in `sftp_packet_read()` (9438f90a #2581 GHSA-2q3j-q544-xxp7)
 - sftp: free response buffer on `sftp_read()` protocol-error paths (cdbda3cd #2537)
@@ -1034,6 +1058,7 @@ This release includes the following enhancements and bugfixes:
 - tidy-up: `unsigned const char` -> `const unsigned char` (114923f1 #1487)
 - tidy-up: spelling (91b0e099)
 - TODO.md: fix typo, add missing punctuation (c25df87a)
+- transport: reject packets with an empty payload (441ca6df #2685)
 - transport: check for valid `packet_length` when using ETM (70864b47 #2676 GHSA-949f-w9qj-9q6h)
 - transport: fix decompression check to use remote compression (d48eaede #2669 #2264 follow: 42fec44c follow: ad88325b)
 - transport: avoid `CRYPT_FLAG_*()` doing symbol concatenation (10af31dd #2495 #797 follow: 3c953c05)
@@ -1091,6 +1116,7 @@ This release includes the following enhancements and bugfixes:
 - vms/man2help: make functions static (b599ff5e)
 - vms/man2help: add missing void return type to prototype (aa45503a)
 - vms/man2help: misc fixes (3ec2920b #1902)
+- wincng: destroy peer public key handle in `ssh2_ecdh_gen_k()` (b5009164 #2693)
 - wincng: validate Diffie-Hellman public value in `ssh2_dh_secret()` (7f28c290 #2645 GHSA-m9rg-h9jv-9gvh #2239)
 - wincng: check bignum length and resize result in `wcng_bn_mod_exp()` (10c374ca #2649 #2645)
 - wincng: fix ECC private key blob allocation size (01d0c895 #2631 #1315 follow: 3e723437)
@@ -1153,23 +1179,25 @@ advice from friends like these:
   Anders Borum, Asaf Meizner, baigeb, Behzod Abdullayev, Bruce Dang,
   Chen Zhengzhe, Chris Emsen, Christian Ghisler, Christoph Reiter, d3x0r,
   Dan Fandrich, Daniel Stenberg, dapickle on github, Darren Carreras,
-  dependabot[bot], Dhiraj Mishra, DigitalCyberSoft, Eli Schwartz, Evgeny Grin,
-  Fabian Bäumer, Feodor Fitsner, filtede98, geral-victor on github,
-  Hananto Adi, Haruki Oyama, Hemant Jadhav, Huang Rui, hyunjiHong on github,
-  Jacob Barthelmeh, Jay Satiro, Job Snijders, Joren Afman, Josh Brobst,
-  Joshua Rogers, Justin Smith, Kai Pastor, Karnakar Reddy, Kian Kasad,
-  Kit Knox, Krisscut on github, Lars Nordin, Lexi Haley, Liu Xing Yu,
-  Lucas Queiroz, Lukas Dürrenberger, lv2dev, Makise Kurisu,
-  manus-use on github, manusjs on github, Marc Hörsken, Marcel Raad,
-  Marcus Brinkmann, Martin Nowak, Mateusz Gierblinski, Matthias Aßhauer,
-  Michael Buckley, Mухтар Воблоев, nnarayanamurthy on github, Nora-Qiu,
-  Oblivionsage, Oliver Chang, Omkar Bhor, oss-patch, Pascal Neuperger,
-  Patrick Monnerat, Paul Howarth, Pedro Masteguin, Pier Carlo Cadoppi,
-  Pramod Kumar, Przemysław Tomaszewski, pyscripter on github, QcN3ep,
-  R6502 on github (Michael), Rainer Jung, Ralf Mueller, Raul Tambre, Ravikanth,
-  Raynaud Simon, RELAUNCH DEPT., RuiZhi Zhang, Ryan Kelley, Sebastien Tardif,
-  Seojun Lee, sergey1369, Sharique Raza, skuodi on github, Stanislav Osipov,
-  Stephan Eggermont, Syed Abdul Khaliq, timelyslot on gitHub, TristanInSec,
+  dependabot[bot], Dhiraj Mishra, DigitalCyberSoft, Dmitry Savintsev,
+  Eli Schwartz, Evgeny Grin, Ezequiel Ruiz, Fabian Bäumer, Feodor Fitsner,
+  filtede98, geral-victor on github, Hananto Adi, Haruki Oyama, Hemant Jadhav,
+  Huang Rui, hyunjiHong on github, Jacob Barthelmeh, Jay Satiro, Job Snijders,
+  Joren Afman, Josh Brobst, Joshua Rogers, Justin Smith, Kai Pastor, kalt2212,
+  Karnakar Reddy, Kian Kasad, Kit Knox, Krisscut on github, Lars Nordin,
+  Lexi Haley, Liu Xing Yu, Lucas Queiroz, Lukas Dürrenberger, lv2dev,
+  Makise Kurisu, manus-use on github, manusjs on github, Marc Hörsken,
+  Marcel Raad, Marcus Brinkmann, Martin Nowak, Mateusz Gierblinski,
+  Matthias Aßhauer, Michael Buckley, Mухтар Воблоев, nnarayanamurthy on github,
+  Nora-Qiu, Oblivionsage, Oliver Chang, Omkar Bhor, oss-patch,
+  Pascal Neuperger, Patrick Monnerat, Paul Howarth, Pedro Masteguin,
+  Pier Carlo Cadoppi, Pramod Kumar, Przemysław Tomaszewski,
+  pyscripter on github, QcN3ep, R6502 on github (Michael), Rainer Jung,
+  Ralf Mueller, Raul Tambre, Ravikanth, Raynaud Simon, RELAUNCH DEPT.,
+  RuiZhi Zhang, Ryan Kelley, Sebastien Tardif, Seojun Lee, sergey1369,
+  Sharique Raza, skuodi on github, Stanislav Osipov, Stephan Eggermont,
+  Syed Abdul Khaliq, t31m0 on github, timelyslot on gitHub, TristanInSec,
   trustytrojan, Trzik on github, Viktor Szakats, Vladimir Eli Tokarev,
   vnth4nhnt from CyStack, Voidsip, Wilfried Pascault, Will Cosgrove,
-  yaotushaozhu on github, Yaroslav Rosomakho, Yin Luming, Ze Sheng
+  wlk-worker 魏乐康, yaotushaozhu on github, Yaroslav Rosomakho, Yin Luming,
+  Ze Sheng
