@@ -814,38 +814,60 @@ static LIBSSH2_SEND_FUNC(transport_sink_send)
     return (ssize_t)length;
 }
 
+/* append a name-list of every method of this build: an empty list if the
+   build has none or does not list them */
+static size_t kexinit_name_list(LIBSSH2_SESSION *session, int method_type,
+                                unsigned char *buf)
+{
+    const char **algs = NULL;
+    size_t len = 4;
+    int count;
+    int i;
+
+    count = libssh2_session_supported_algs(session, method_type, &algs);
+    for(i = 0; i < count; i++) {
+        const char *name = algs[i];
+        if(i)
+            buf[len++] = ',';
+        while(*name)
+            buf[len++] = (unsigned char)*name++;
+    }
+    if(algs)
+        libssh2_free(session, (void *)algs);
+
+    ssh2_htonu32(buf, (uint32_t)(len - 4));
+    return len;
+}
+
 static int test_transport_rekey_partial_payload(void)
 {
     /* an unencrypted SSH_MSG_KEXINIT from the peer, then the first 8 bytes of
        a 16-byte packet: the KEXINIT starts a key re-exchange, whose own read
        allocates the payload of the partial packet and returns EAGAIN */
-    static const char kex_algs[] = "curve25519-sha256,ecdh-sha2-nistp256,"
-                                   "diffie-hellman-group14-sha256";
-    static const char *const lists[10] = {
-        kex_algs,
-        "rsa-sha2-256,ecdsa-sha2-nistp256,ssh-ed25519",
-        "aes128-ctr", "aes128-ctr",
-        "hmac-sha2-256", "hmac-sha2-256",
-        "none", "none", "", ""
+    static const unsigned char partial[] = {
+        0, 0, 0, 12, 6, SSH_MSG_IGNORE, 0, 0
     };
-    unsigned char feed[1024];
+    unsigned char feed[8192];
     unsigned char *kexinit = feed + 5;
     size_t len = 0;
     size_t padding;
-    size_t i;
+    int method_type;
     LIBSSH2_SESSION *session;
     int rc;
     int err = 0;
 
+    session = libssh2_session_init();
+    if(!session)
+        return 1;
+
     kexinit[len++] = SSH_MSG_KEXINIT;
     memset(kexinit + len, 0x42, 16); /* cookie */
     len += 16;
-    for(i = 0; i < 10; i++) {
-        size_t n = strlen(lists[i]);
-        ssh2_htonu32(kexinit + len, (uint32_t)n);
-        memcpy(kexinit + len + 4, lists[i], n);
-        len += 4 + n;
-    }
+    /* kex, host key, ciphers, MACs, compression and languages, in the order
+       of SSH_MSG_KEXINIT */
+    for(method_type = LIBSSH2_METHOD_KEX; method_type <= LIBSSH2_METHOD_LANG_SC;
+        method_type++)
+        len += kexinit_name_list(session, method_type, kexinit + len);
     kexinit[len++] = 0; /* first_kex_packet_follows */
     memset(kexinit + len, 0, 4); /* reserved */
     len += 4;
@@ -858,13 +880,8 @@ static int test_transport_rekey_partial_payload(void)
     memset(kexinit + len, 0, padding);
     len += 5 + padding;
 
-    /* first half of SSH_MSG_IGNORE: packet_length 12, padding_length 6 */
-    memcpy(feed + len, "\0\0\0\x0c\x06\x02\0\0", 8);
-    len += 8;
-
-    session = libssh2_session_init();
-    if(!session)
-        return 1;
+    memcpy(feed + len, partial, sizeof(partial));
+    len += sizeof(partial);
 
     session->recv_cb = transport_feed_recv;
     session->send_cb = transport_sink_send;
