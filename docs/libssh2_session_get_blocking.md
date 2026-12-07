@@ -23,7 +23,7 @@ int libssh2_session_get_blocking(LIBSSH2_SESSION *session);
 # DESCRIPTION
 
 Returns 0 if the state of the session has previously be set to non-blocking
-and it returns 1 if the state was set to blocking.
+and it returns non-zero if the state was set to blocking.
 
 # RETURN VALUE
 
