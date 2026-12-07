@@ -819,9 +819,10 @@ static int test_transport_rekey_partial_payload(void)
     /* an unencrypted SSH_MSG_KEXINIT from the peer, then the first 8 bytes of
        a 16-byte packet: the KEXINIT starts a key re-exchange, whose own read
        allocates the payload of the partial packet and returns EAGAIN */
+    static const char kex_algs[] = "curve25519-sha256,ecdh-sha2-nistp256,"
+                                   "diffie-hellman-group14-sha256";
     static const char *const lists[10] = {
-        "curve25519-sha256,ecdh-sha2-nistp256,"
-        "diffie-hellman-group14-sha256",
+        kex_algs,
         "rsa-sha2-256,ecdsa-sha2-nistp256,ssh-ed25519",
         "aes128-ctr", "aes128-ctr",
         "hmac-sha2-256", "hmac-sha2-256",
@@ -883,8 +884,7 @@ static int test_transport_rekey_partial_payload(void)
        of the packet through p->wptr and parses p->payload */
     if(session->packet.total_num && !session->packet.payload) {
         fprintf(stderr, "transport rekey partial payload: payload of the "
-                "partial packet dropped (total_num %u)\n",
-                (unsigned int)session->packet.total_num);
+                "partial packet dropped\n");
         err++;
     }
 
