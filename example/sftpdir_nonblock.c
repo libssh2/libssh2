@@ -49,6 +49,8 @@ int main(int argc, char *argv[])
     int rc;
     LIBSSH2_SESSION *session = NULL;
     LIBSSH2_SFTP *sftp_session;
+    int expand_path = 0;
+    char expanded_path[512];
     LIBSSH2_SFTP_HANDLE *sftp_handle;
 
 #ifdef _WIN32
@@ -166,10 +168,26 @@ int main(int argc, char *argv[])
         }
     } while(!sftp_session);
 
+    /* If path starts with "~" assume it's a username and should be expanded */
+    if(expand_path || sftppath[0] == '~') {
+        expand_path = 1;
+        fprintf(stderr, "libssh2_sftp_expand_path().\n");
+        while((rc = libssh2_sftp_expand_path(sftp_session, sftppath,
+                                              strlen(sftppath), expanded_path,
+                                              sizeof(expanded_path))) ==
+                LIBSSH2_ERROR_EAGAIN)
+               ;
+        if(rc < 0) {
+            fprintf(stderr, "Unable to expand remote path\n");
+            goto shutdown;
+        }
+    }
+
     fprintf(stderr, "libssh2_sftp_opendir().\n");
     /* Request a dir listing via SFTP */
     do {
-        sftp_handle = libssh2_sftp_opendir(sftp_session, sftppath);
+        sftp_handle = libssh2_sftp_opendir(sftp_session, expand_path ?
+                                           expanded_path : sftppath);
         if(!sftp_handle &&
            libssh2_session_last_errno(session) != LIBSSH2_ERROR_EAGAIN) {
             fprintf(stderr, "Unable to open dir with SFTP\n");
