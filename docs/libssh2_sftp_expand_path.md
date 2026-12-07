@@ -56,3 +56,7 @@ not really a failure per se.
 *LIBSSH2_ERROR_SFTP_PROTOCOL* - An invalid SFTP protocol response was
 received on the socket, or an SFTP operation caused an errorcode to be returned
 by the server.
+
+# AVAILABILITY
+
+Added in libssh2 1.12.0
