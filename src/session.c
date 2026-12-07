@@ -110,7 +110,7 @@ static int session_banner_receive(LIBSSH2_SESSION *session)
 
         ret = SSH2_RECV(session, &c, 1, SSH2_SOCKET_RECV_FLAGS(session));
         if(ret < 0) {
-            if(session->api_block_mode || (ret != -EAGAIN))
+            if(session->api_block_mode || ret != -EAGAIN)
                 /* ignore EAGAIN when non-blocking */
                 ssh2_deb((session, LIBSSH2_TRACE_SOCKET,
                           "Error recving %d bytes: %ld", 1, (long)-ret));
