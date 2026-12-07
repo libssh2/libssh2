@@ -865,69 +865,74 @@ static size_t frame_packet(unsigned char *buf, size_t payload_len)
     return 5 + payload_len + padding;
 }
 
-static int test_channel_open_callback_reentry(int x11)
+static int test_channel_open_callback_reentry(void)
 {
-    const char *name = x11 ? "x11" : "auth-agent";
-    unsigned char feed[256];
-    unsigned char *payload = feed + 5;
-    size_t len = 0;
-    size_t total;
-    LIBSSH2_SESSION *session;
-    int rc;
+    int x11;
     int err = 0;
 
-    /* an unencrypted SSH_MSG_CHANNEL_OPEN from the peer */
-    payload[len++] = SSH_MSG_CHANNEL_OPEN;
-    len += store_name(payload + len, x11 ? "x11" : "auth-agent@openssh.com");
-    ssh2_htonu32(payload + len, 7); /* sender channel */
-    ssh2_htonu32(payload + len + 4, 65536); /* initial window size */
-    ssh2_htonu32(payload + len + 8, 32768); /* maximum packet size */
-    len += 12;
-    if(x11) {
-        len += store_name(payload + len, "127.0.0.1");
-        ssh2_htonu32(payload + len, 6010);
-        len += 4;
+    for(x11 = 0; x11 < 2; x11++) {
+        const char *name = x11 ? "x11" : "auth-agent";
+        unsigned char feed[256];
+        unsigned char *payload = feed + 5;
+        size_t len = 0;
+        size_t total;
+        LIBSSH2_SESSION *session;
+        int rc;
+
+        /* an unencrypted SSH_MSG_CHANNEL_OPEN from the peer */
+        payload[len++] = SSH_MSG_CHANNEL_OPEN;
+        len += store_name(payload + len,
+                          x11 ? "x11" : "auth-agent@openssh.com");
+        ssh2_htonu32(payload + len, 7); /* sender channel */
+        ssh2_htonu32(payload + len + 4, 65536); /* initial window size */
+        ssh2_htonu32(payload + len + 8, 32768); /* maximum packet size */
+        len += 12;
+        if(x11) {
+            len += store_name(payload + len, "127.0.0.1");
+            ssh2_htonu32(payload + len, 6010);
+            len += 4;
+        }
+        total = frame_packet(feed, len);
+
+        /* then an SSH_MSG_IGNORE, which the read inside the callback gets
+           to; long enough to pass for a channel open if parsed as one */
+        payload = feed + total + 5;
+        payload[0] = SSH_MSG_IGNORE;
+        memset(payload + 1, 0, 4 + 64);
+        ssh2_htonu32(payload + 1, 64);
+        total += frame_packet(feed + total, 1 + 4 + 64);
+
+        session = libssh2_session_init();
+        if(!session)
+            return 1;
+
+        session->recv_cb = transport_feed_recv;
+        session->send_cb = open_callback_send;
+        session->socket_state = SSH2_SOCKET_CONNECTED;
+        if(x11)
+            session->x11 = x11_open_free;
+        else
+            session->authagent = authagent_open_free;
+        libssh2_session_set_blocking(session, 0);
+        transport_feed = feed;
+        transport_feed_len = total;
+        open_callback_calls = 0;
+
+        rc = ssh2_transport_read(session);
+        if(rc < 0) {
+            fprintf(stderr, "%s open callback: rc=%d\n", name, rc);
+            err++;
+        }
+
+        if(open_callback_calls != 1) {
+            fprintf(stderr, "%s open callback: called %d times (want 1)\n",
+                    name, open_callback_calls);
+            err++;
+        }
+
+        session->socket_state = SSH2_SOCKET_DISCONNECTED;
+        libssh2_session_free(session);
     }
-    total = frame_packet(feed, len);
-
-    /* then an SSH_MSG_IGNORE, which the read inside the callback gets to;
-       long enough to pass for a channel open if it is parsed as one */
-    payload = feed + total + 5;
-    payload[0] = SSH_MSG_IGNORE;
-    memset(payload + 1, 0, 4 + 64);
-    ssh2_htonu32(payload + 1, 64);
-    total += frame_packet(feed + total, 1 + 4 + 64);
-
-    session = libssh2_session_init();
-    if(!session)
-        return 1;
-
-    session->recv_cb = transport_feed_recv;
-    session->send_cb = open_callback_send;
-    session->socket_state = SSH2_SOCKET_CONNECTED;
-    if(x11)
-        session->x11 = x11_open_free;
-    else
-        session->authagent = authagent_open_free;
-    libssh2_session_set_blocking(session, 0);
-    transport_feed = feed;
-    transport_feed_len = total;
-    open_callback_calls = 0;
-
-    rc = ssh2_transport_read(session);
-    if(rc < 0) {
-        fprintf(stderr, "%s open callback: rc=%d\n", name, rc);
-        err++;
-    }
-
-    if(open_callback_calls != 1) {
-        fprintf(stderr, "%s open callback: called %d times (want 1)\n",
-                name, open_callback_calls);
-        err++;
-    }
-
-    session->socket_state = SSH2_SOCKET_DISCONNECTED;
-    libssh2_session_free(session);
 
     return err > 0;
 }
@@ -970,8 +975,7 @@ int main(int argc, char *argv[])
 #endif
 
     rc |= test_transport_empty_payload();
-    rc |= test_channel_open_callback_reentry(1);
-    rc |= test_channel_open_callback_reentry(0);
+    rc |= test_channel_open_callback_reentry();
 
     libssh2_session_free(session);
 
