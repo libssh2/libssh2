@@ -865,8 +865,8 @@ static int test_transport_rekey_partial_payload(void)
     len += 16;
     /* kex, host key, ciphers, MACs, compression and languages, in the order
        of SSH_MSG_KEXINIT */
-    for(method_type = LIBSSH2_METHOD_KEX; method_type <= LIBSSH2_METHOD_LANG_SC;
-        method_type++)
+    for(method_type = LIBSSH2_METHOD_KEX;
+        method_type <= LIBSSH2_METHOD_LANG_SC; method_type++)
         len += kexinit_name_list(session, method_type, kexinit + len);
     kexinit[len++] = 0; /* first_kex_packet_follows */
     memset(kexinit + len, 0, 4); /* reserved */
