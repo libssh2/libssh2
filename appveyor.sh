@@ -27,7 +27,7 @@ if [ "${APPVEYOR_BUILD_WORKER_IMAGE}" != 'Visual Studio 2022' ]; then
   fi
   curl --disable --fail --silent --show-error --connect-timeout 15 --max-time 60 --retry 3 --retry-connrefused \
     --location --proto-redir =https "https://github.com/Kitware/CMake/releases/download/v${CMAKE_VERSION}/${fn}.zip" --output pkg.bin
-  sha256sum pkg.bin && sha256sum pkg.bin | grep -qwF -- "${CMAKE_SHA256}" && 7z x -y pkg.bin >/dev/null && rm -f pkg.bin
+  sha256sum pkg.bin && sha256sum pkg.bin | grep -wF -- "${CMAKE_SHA256}" >/dev/null && 7z x -y pkg.bin >/dev/null && rm -f pkg.bin
   mv "${fn}" /c/my-cmake
 fi
 
@@ -63,7 +63,7 @@ if [[ "${TESTS:-}" != *'skipall'* && "${TESTS:-}" != *'skiprun'* ]]; then
   cd /c && mkdir my-docker && cd my-docker
   curl --disable --fail --silent --show-error --connect-timeout 15 --max-time 120 --retry 3 --retry-connrefused \
     "https://download.docker.com/win/static/stable/x86_64/docker-${DOCKER_CLI_VERSION}.zip" --output pkg.bin
-  sha256sum pkg.bin && sha256sum pkg.bin | grep -qwF -- "${DOCKER_CLI_SHA256}" && 7z x -y pkg.bin >/dev/null && rm -f pkg.bin && ls -l && docker --version
+  sha256sum pkg.bin && sha256sum pkg.bin | grep -wF -- "${DOCKER_CLI_SHA256}" >/dev/null && 7z x -y pkg.bin >/dev/null && rm -f pkg.bin && ls -l && docker --version
 )
 fi
 
