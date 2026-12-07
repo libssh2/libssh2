@@ -805,6 +805,94 @@ static int test_transport_empty_payload(void)
     return err > 0;
 }
 
+static LIBSSH2_SEND_FUNC(transport_sink_send)
+{
+    (void)socket;
+    (void)buffer;
+    (void)flags;
+    (void)abstract;
+    return (ssize_t)length;
+}
+
+static int test_transport_rekey_partial_payload(void)
+{
+    /* an unencrypted SSH_MSG_KEXINIT from the peer, then the first 8 bytes of
+       a 16-byte packet: the KEXINIT starts a key re-exchange, whose own read
+       allocates the payload of the partial packet and returns EAGAIN */
+    static const char *const lists[10] = {
+        "curve25519-sha256,ecdh-sha2-nistp256,"
+        "diffie-hellman-group14-sha256",
+        "rsa-sha2-256,ecdsa-sha2-nistp256,ssh-ed25519",
+        "aes128-ctr", "aes128-ctr",
+        "hmac-sha2-256", "hmac-sha2-256",
+        "none", "none", "", ""
+    };
+    unsigned char feed[1024];
+    unsigned char *kexinit = feed + 5;
+    size_t len = 0;
+    size_t padding;
+    size_t i;
+    LIBSSH2_SESSION *session;
+    int rc;
+    int err = 0;
+
+    kexinit[len++] = SSH_MSG_KEXINIT;
+    memset(kexinit + len, 0x42, 16); /* cookie */
+    len += 16;
+    for(i = 0; i < 10; i++) {
+        size_t n = strlen(lists[i]);
+        ssh2_htonu32(kexinit + len, (uint32_t)n);
+        memcpy(kexinit + len + 4, lists[i], n);
+        len += 4 + n;
+    }
+    kexinit[len++] = 0; /* first_kex_packet_follows */
+    memset(kexinit + len, 0, 4); /* reserved */
+    len += 4;
+
+    padding = 8 - ((5 + len) % 8);
+    if(padding < 4)
+        padding += 8;
+    ssh2_htonu32(feed, (uint32_t)(1 + len + padding));
+    feed[4] = (unsigned char)padding;
+    memset(kexinit + len, 0, padding);
+    len += 5 + padding;
+
+    /* first half of SSH_MSG_IGNORE: packet_length 12, padding_length 6 */
+    memcpy(feed + len, "\0\0\0\x0c\x06\x02\0\0", 8);
+    len += 8;
+
+    session = libssh2_session_init();
+    if(!session)
+        return 1;
+
+    session->recv_cb = transport_feed_recv;
+    session->send_cb = transport_sink_send;
+    session->socket_state = SSH2_SOCKET_CONNECTED;
+    libssh2_session_set_blocking(session, 0);
+    transport_feed = feed;
+    transport_feed_len = len;
+
+    rc = ssh2_transport_read(session);
+    if(rc != LIBSSH2_ERROR_EAGAIN) {
+        fprintf(stderr, "transport rekey partial payload: rc=%d (want %d)\n",
+                rc, LIBSSH2_ERROR_EAGAIN);
+        err++;
+    }
+
+    /* the partial packet must keep its buffer: the next read writes the rest
+       of the packet through p->wptr and parses p->payload */
+    if(session->packet.total_num && !session->packet.payload) {
+        fprintf(stderr, "transport rekey partial payload: payload of the "
+                "partial packet dropped (total_num %u)\n",
+                (unsigned int)session->packet.total_num);
+        err++;
+    }
+
+    libssh2_session_free(session);
+
+    return err > 0;
+}
+
 int main(int argc, char *argv[])
 {
     LIBSSH2_SESSION *session;
@@ -843,6 +931,7 @@ int main(int argc, char *argv[])
 #endif
 
     rc |= test_transport_empty_payload();
+    rc |= test_transport_rekey_partial_payload();
 
     libssh2_session_free(session);
 
