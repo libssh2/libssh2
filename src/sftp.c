@@ -3088,9 +3088,9 @@ static int sftp_expand_path(LIBSSH2_SFTP *sftp, const char *path,
                   "Expanding path %s", path));
         s = packet = SSH2_ALLOC(session, packet_len);
         if(!packet)
-            return ssh2_err(session,
-                            LIBSSH2_ERROR_ALLOC,
-                    "Unable to allocate memory for FXP_EXTENDED packet");
+            return ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                            "Unable to allocate memory for FXP_EXTENDED "
+                            "packet");
 
         ssh2_store_u32(&s, packet_len - 4);
         *(s++) = SSH_FXP_EXTENDED;
