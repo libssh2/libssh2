@@ -41,6 +41,10 @@
 #include <string.h>
 #include <stdlib.h>  /* for atoi() */
 
+#ifdef HAVE_UNISTD_H
+#include <unistd.h>
+#endif
+
 static int test_ssh2_base64_decode(LIBSSH2_SESSION *session)
 {
     char *data;
@@ -60,6 +64,19 @@ static int test_ssh2_base64_decode(LIBSSH2_SESSION *session)
 
     free(data);
 
+    return 0;
+}
+
+static int test_session_blocking(LIBSSH2_SESSION *session)
+{
+    int blocking;
+    for(blocking = -1; blocking <= 2; blocking++) {
+        libssh2_session_set_blocking(session, blocking);
+        if(libssh2_session_get_blocking(session) != (blocking ? 1 : 0)) {
+            fprintf(stderr, "unexpected blocking mode for %d\n", blocking);
+            return 1;
+        }
+    }
     return 0;
 }
 
@@ -871,12 +888,288 @@ static int test_transport_empty_payload(void)
     return err > 0;
 }
 
+#if defined(HAVE_SYS_UN_H) && defined(MSG_NOSIGNAL) && !defined(_WIN32)
+static int test_banner_send_error(void)
+{
+    LIBSSH2_SESSION *session;
+    int sockets[2];
+    int rc;
+
+    /* !checksrc! disable BANNEDFUNC 1 */
+    if(socketpair(AF_UNIX, SOCK_STREAM, 0, sockets)) {
+        perror("socketpair");
+        return 1;
+    }
+    close(sockets[1]);
+    session = libssh2_session_init();
+    if(!session) {
+        close(sockets[0]);
+        return 1;
+    }
+    rc = libssh2_session_handshake(session, sockets[0]);
+    libssh2_session_free(session);
+    close(sockets[0]);
+    if(rc != LIBSSH2_ERROR_BANNER_SEND) {
+        fprintf(stderr, "banner send: rc=%d (want %d)\n",
+                rc, LIBSSH2_ERROR_BANNER_SEND);
+        return 1;
+    }
+    return 0;
+}
+#endif
+
+/* Each session owns its byte stream, including partial banner writes. */
+struct callback_stream {
+    char banner[32];
+    size_t used;
+    int reads;
+    int writes;
+    int send_error;
+    int eof;
+    LIBSSH2_SESSION *owner;
+};
+
+static LIBSSH2_RECV_FUNC(stream_recv);
+
+static LIBSSH2_SEND_FUNC(stream_send)
+{
+    struct callback_stream *stream = *abstract;
+    size_t n = SSH2_MIN(length, 3);
+    (void)flags;
+    if(socket != LIBSSH2_INVALID_SOCKET || !stream)
+        return -EINVAL;
+    *abstract = NULL; /* A callback cannot reroute subsequent operations. */
+    stream->writes++;
+    if(stream->owner && stream->writes == 1) {
+        if(libssh2_keepalive_send(stream->owner, NULL) !=
+           LIBSSH2_ERROR_BAD_USE ||
+           libssh2_session_banner_set(stream->owner, "X") !=
+           LIBSSH2_ERROR_BAD_USE ||
+           libssh2_session_handshake_callbacks(stream->owner, stream_send,
+                                              stream_recv) !=
+           LIBSSH2_ERROR_BAD_USE ||
+           libssh2_session_free(stream->owner) != LIBSSH2_ERROR_BAD_USE)
+            return -EINVAL;
+    }
+    if(stream->send_error && stream->used)
+        return -EIO;
+    if(stream->writes % 2)
+        return -EAGAIN;
+    if(n > sizeof(stream->banner) - stream->used)
+        return -EIO;
+    memcpy(stream->banner + stream->used, buffer, n);
+    stream->used += n;
+    return (ssize_t)n;
+}
+
+static LIBSSH2_RECV_FUNC(stream_recv)
+{
+    struct callback_stream *stream = *abstract;
+    (void)buffer;
+    (void)length;
+    (void)flags;
+    if(socket != LIBSSH2_INVALID_SOCKET || !stream)
+        return -EINVAL;
+    stream->reads++;
+    return stream->eof ? 0 : -EAGAIN;
+}
+
+static int resume_stream(LIBSSH2_SESSION *session)
+{
+    return libssh2_session_handshake_callbacks(session, stream_send,
+                                               stream_recv);
+}
+
+static int test_callback_handshake(void)
+{
+    struct callback_stream a = {0};
+    struct callback_stream b = {0};
+    LIBSSH2_SESSION *first = libssh2_session_init_ex(NULL, NULL, NULL, &a);
+    LIBSSH2_SESSION *second = libssh2_session_init_ex(NULL, NULL, NULL, &b);
+    LIBSSH2_CHANNEL channel = {0};
+    LIBSSH2_AGENT *agent = NULL;
+    int i, rc, err = 1;
+    static const char expected[] = "SSH-2.0-custom\r\n";
+#ifndef LIBSSH2_NO_DEPRECATED
+    LIBSSH2_POLLFD watch = {0};
+    LIBSSH2_LISTENER listener = {0};
+#endif
+
+    a.owner = first;
+    b.send_error = 1;
+    if(!first || !second)
+        goto cleanup;
+    if(libssh2_session_handshake_callbacks(first, NULL, stream_recv) !=
+       LIBSSH2_ERROR_BAD_USE ||
+       libssh2_session_handshake_callbacks(first, stream_send, NULL) !=
+       LIBSSH2_ERROR_BAD_USE)
+        goto cleanup;
+    agent = libssh2_agent_init(first);
+    if(!agent || resume_stream(first) !=
+       LIBSSH2_ERROR_BAD_USE)
+        goto cleanup;
+    libssh2_agent_free(agent);
+    agent = NULL;
+    if(libssh2_session_banner_set(first, "SSH-2.0-custom"))
+        goto cleanup;
+    rc = resume_stream(first);
+    if(rc != LIBSSH2_ERROR_EAGAIN ||
+       libssh2_session_block_directions(first) !=
+       LIBSSH2_SESSION_BLOCK_OUTBOUND)
+        goto cleanup;
+    if(resume_stream(first) != LIBSSH2_ERROR_EAGAIN ||
+       a.used != 3 || libssh2_session_banner_set(first, "x") !=
+       LIBSSH2_ERROR_BAD_USE)
+        goto cleanup;
+    if(libssh2_session_handshake(first, 0) != LIBSSH2_ERROR_BAD_USE)
+        goto cleanup;
+    libssh2_session_set_last_error(first, 0, NULL);
+    agent = libssh2_agent_init(first);
+    if(agent || libssh2_session_last_errno(first) != LIBSSH2_ERROR_BAD_USE)
+        goto cleanup;
+    libssh2_session_set_last_error(first, 0, NULL);
+    libssh2_session_set_blocking(first, 1);
+    if(libssh2_session_get_blocking(first) ||
+       libssh2_session_last_errno(first) != LIBSSH2_ERROR_BAD_USE)
+        goto cleanup;
+    channel.session = first;
+    libssh2_session_set_last_error(first, 0, NULL);
+    libssh2_channel_set_blocking(&channel, 1);
+    if(libssh2_session_get_blocking(first) ||
+       libssh2_session_last_errno(first) != LIBSSH2_ERROR_BAD_USE)
+        goto cleanup;
+#ifndef LIBSSH2_NO_DEPRECATED
+    libssh2_session_set_last_error(first, 0, NULL);
+    watch.type = LIBSSH2_POLLFD_CHANNEL;
+    watch.fd.channel = &channel;
+    if(libssh2_poll(&watch, 1, 0) != -1 ||
+       libssh2_session_last_errno(first) != LIBSSH2_ERROR_BAD_USE)
+        goto cleanup;
+    listener.session = first;
+    libssh2_session_set_last_error(first, 0, NULL);
+    watch.type = LIBSSH2_POLLFD_LISTENER;
+    watch.fd.listener = &listener;
+    if(libssh2_poll(&watch, 1, 0) != -1 ||
+       libssh2_session_last_errno(first) != LIBSSH2_ERROR_BAD_USE)
+        goto cleanup;
+#endif
+    libssh2_session_set_last_error(first, 0, NULL);
+    libssh2_session_callback_set2(first, LIBSSH2_CALLBACK_SEND, NULL);
+    if(libssh2_session_last_errno(first) != LIBSSH2_ERROR_BAD_USE)
+        goto cleanup;
+    if(libssh2_session_handshake_callbacks(first, stream_send, NULL) !=
+       LIBSSH2_ERROR_BAD_USE)
+        goto cleanup;
+    *libssh2_session_abstract(first) = &b;
+    for(i = 0; i < 32 && !a.reads; i++)
+        if(resume_stream(first) != LIBSSH2_ERROR_EAGAIN)
+            goto cleanup;
+    if(!a.reads || a.used != sizeof(expected) - 1 ||
+       memcmp(expected, a.banner, a.used) ||
+       libssh2_session_block_directions(first) !=
+       LIBSSH2_SESSION_BLOCK_INBOUND)
+        goto cleanup;
+    if(resume_stream(second) != LIBSSH2_ERROR_EAGAIN ||
+       resume_stream(second) != LIBSSH2_ERROR_EAGAIN ||
+       resume_stream(second) != LIBSSH2_ERROR_BANNER_SEND ||
+       resume_stream(second) != LIBSSH2_ERROR_BANNER_SEND ||
+       b.writes != 3 || b.used != 3 || memcmp(b.banner, "SSH", 3) || b.reads)
+        goto cleanup;
+    a.eof = 1;
+    if(resume_stream(first) !=
+       LIBSSH2_ERROR_SOCKET_DISCONNECT)
+        goto cleanup;
+    err = 0;
+cleanup:
+    if(agent)
+        libssh2_agent_free(agent);
+    if(first)
+        libssh2_session_free(first);
+    if(second)
+        libssh2_session_free(second);
+    if(err)
+        fprintf(stderr, "callback handshake contract failed\n");
+    return err;
+}
+
+struct kex_offer {
+    unsigned char bytes[256];
+    size_t len;
+    size_t pos;
+};
+
+static LIBSSH2_SEND_FUNC(offer_send)
+{
+    (void)socket;
+    (void)buffer;
+    (void)flags;
+    (void)abstract;
+    return (ssize_t)length;
+}
+
+static LIBSSH2_RECV_FUNC(offer_recv)
+{
+    struct kex_offer *offer = *abstract;
+    size_t n = SSH2_MIN(length, offer->len - offer->pos);
+    (void)socket;
+    (void)flags;
+    memcpy(buffer, offer->bytes + offer->pos, n);
+    offer->pos += n;
+    return (ssize_t)n;
+}
+
+static int test_callback_offer(void)
+{
+    static const unsigned char banner[] = "SSH-2.0-callback-test\r\n";
+    static const char name[] = "no-common-method";
+    unsigned int i, field;
+    for(i = 0; i < 5; i++) {
+        struct kex_offer offer = {{0}, 0, 0};
+        unsigned char *frame = offer.bytes + sizeof(banner) - 1;
+        unsigned char *payload = frame + 5;
+        unsigned char *p = payload + 17;
+        size_t padding, length;
+        int rc;
+        int expected = i ? LIBSSH2_ERROR_KEX_FAILURE :
+            LIBSSH2_ERROR_METHOD_NONE;
+        LIBSSH2_SESSION *session = libssh2_session_init_ex(NULL, NULL, NULL,
+                                                           &offer);
+        if(!session)
+            return 1;
+        memcpy(offer.bytes, banner, sizeof(banner) - 1);
+        *payload = SSH_MSG_KEXINIT;
+        for(field = 0; field < 8; field++) {
+            ssh2_store_str(&p, name, sizeof(name) - 1);
+            if(i == 1 && !field)
+                p[-1] = ',';  /* Empty final algorithm name */
+        }
+        p += 8;  /* Two empty language lists */
+        *p++ = i == 2 ? 2 : 0;
+        if(i != 3)
+            ssh2_store_u32(&p, i == 4 ? 1 : 0);
+        length = (size_t)(p - payload);
+        padding = 8 - (length + 5) % 8;
+        if(padding < 4)
+            padding += 8;
+        ssh2_htonu32(frame, (uint32_t)(1 + length + padding));
+        frame[4] = (unsigned char)padding;
+        offer.len = (size_t)(p - offer.bytes) + padding;
+        rc = libssh2_session_handshake_callbacks(session, offer_send,
+                                                 offer_recv);
+        libssh2_session_free(session);
+        if(rc != expected) {
+            fprintf(stderr, "callback offer %u returned %d, expected %d\n",
+                    i, rc, expected);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int main(int argc, char *argv[])
 {
     LIBSSH2_SESSION *session;
     int rc;
-    (void)argv;
-    (void)argc;
 
     rc = libssh2_init(0);
     if(rc) {
@@ -890,7 +1183,15 @@ int main(int argc, char *argv[])
         return 1;
     }
 
+    if(argc == 2 && !strcmp(argv[1], "--callback-transport")) {
+        rc = test_callback_handshake() | test_callback_offer();
+        libssh2_session_free(session);
+        libssh2_exit();
+        return rc;
+    }
+
     rc = test_ssh2_base64_decode(session);
+    rc |= test_session_blocking(session);
     rc |= test_knownhost_ipv6(session);
     rc |= test_knownhost_check_raw_key(session);
     rc |= test_ssh2_dh_validate();
@@ -909,7 +1210,12 @@ int main(int argc, char *argv[])
     rc |= test_ssh2_pem_parse_bad_padding();
 #endif
 
+    rc |= test_callback_handshake();
+    rc |= test_callback_offer();
     rc |= test_transport_empty_payload();
+#if defined(HAVE_SYS_UN_H) && defined(MSG_NOSIGNAL) && !defined(_WIN32)
+    rc |= test_banner_send_error();
+#endif
 
     libssh2_session_free(session);
 
