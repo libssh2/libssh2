@@ -871,6 +871,138 @@ static int test_transport_empty_payload(void)
     return err > 0;
 }
 
+static LIBSSH2_SEND_FUNC(open_callback_send)
+{
+    (void)socket;
+    (void)buffer;
+    (void)flags;
+    (void)abstract;
+    return (ssize_t)length;
+}
+
+static int open_callback_calls;
+
+/* free the new channel, as the callback is allowed to; the free reads from
+   the transport */
+static void open_callback_free(LIBSSH2_CHANNEL *channel)
+{
+    /* if the read hands the same channel open to ssh2_packet_add() again,
+       do not recurse a second time */
+    if(++open_callback_calls == 1)
+        libssh2_channel_free(channel);
+}
+
+static LIBSSH2_X11_OPEN_FUNC(x11_open_free)
+{
+    (void)session;
+    (void)shost;
+    (void)sport;
+    (void)abstract;
+    open_callback_free(channel);
+}
+
+static LIBSSH2_AUTHAGENT_FUNC(authagent_open_free)
+{
+    (void)session;
+    (void)abstract;
+    open_callback_free(channel);
+}
+
+static size_t store_name(unsigned char *buf, const char *name)
+{
+    size_t len = 4;
+
+    while(*name)
+        buf[len++] = (unsigned char)*name++;
+    ssh2_htonu32(buf, (uint32_t)(len - 4));
+    return len;
+}
+
+/* wrap the payload at buf + 5 into an unencrypted packet */
+static size_t frame_packet(unsigned char *buf, size_t payload_len)
+{
+    size_t padding = 8 - ((5 + payload_len) % 8);
+
+    if(padding < 4)
+        padding += 8;
+    ssh2_htonu32(buf, (uint32_t)(1 + payload_len + padding));
+    buf[4] = (unsigned char)padding;
+    memset(buf + 5 + payload_len, 0, padding);
+    return 5 + payload_len + padding;
+}
+
+static int test_channel_open_callback_reentry(void)
+{
+    int x11;
+    int err = 0;
+
+    for(x11 = 0; x11 < 2; x11++) {
+        const char *name = x11 ? "x11" : "auth-agent";
+        unsigned char feed[256];
+        unsigned char *payload = feed + 5;
+        size_t len = 0;
+        size_t total;
+        LIBSSH2_SESSION *session;
+        int rc;
+
+        /* an unencrypted SSH_MSG_CHANNEL_OPEN from the peer */
+        payload[len++] = SSH_MSG_CHANNEL_OPEN;
+        len += store_name(payload + len,
+                          x11 ? "x11" : "auth-agent@openssh.com");
+        ssh2_htonu32(payload + len, 7); /* sender channel */
+        ssh2_htonu32(payload + len + 4, 65536); /* initial window size */
+        ssh2_htonu32(payload + len + 8, 32768); /* maximum packet size */
+        len += 12;
+        if(x11) {
+            len += store_name(payload + len, "127.0.0.1");
+            ssh2_htonu32(payload + len, 6010);
+            len += 4;
+        }
+        total = frame_packet(feed, len);
+
+        /* then an SSH_MSG_IGNORE, which the read inside the callback gets
+           to; long enough to pass for a channel open if parsed as one */
+        payload = feed + total + 5;
+        payload[0] = SSH_MSG_IGNORE;
+        memset(payload + 1, 0, 4 + 64);
+        ssh2_htonu32(payload + 1, 64);
+        total += frame_packet(feed + total, 1 + 4 + 64);
+
+        session = libssh2_session_init();
+        if(!session)
+            return 1;
+
+        session->recv_cb = transport_feed_recv;
+        session->send_cb = open_callback_send;
+        session->socket_state = SSH2_SOCKET_CONNECTED;
+        if(x11)
+            session->x11 = x11_open_free;
+        else
+            session->authagent = authagent_open_free;
+        libssh2_session_set_blocking(session, 0);
+        transport_feed = feed;
+        transport_feed_len = total;
+        open_callback_calls = 0;
+
+        rc = ssh2_transport_read(session);
+        if(rc < 0) {
+            fprintf(stderr, "%s open callback: rc=%d\n", name, rc);
+            err++;
+        }
+
+        if(open_callback_calls != 1) {
+            fprintf(stderr, "%s open callback: called %d times (want 1)\n",
+                    name, open_callback_calls);
+            err++;
+        }
+
+        session->socket_state = SSH2_SOCKET_DISCONNECTED;
+        libssh2_session_free(session);
+    }
+
+    return err > 0;
+}
+
 int main(int argc, char *argv[])
 {
     LIBSSH2_SESSION *session;
@@ -910,6 +1042,7 @@ int main(int argc, char *argv[])
 #endif
 
     rc |= test_transport_empty_payload();
+    rc |= test_channel_open_callback_reentry();
 
     libssh2_session_free(session);
 
