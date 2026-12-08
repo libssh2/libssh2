@@ -639,6 +639,7 @@ static int knownhost_check(LIBSSH2_KNOWNHOSTS *hosts,
 
         /* make the key point to this */
         key = keyalloc;
+        keylen = nlen;
     }
 
     do {

@@ -232,6 +232,72 @@ static int test_knownhost_ipv6(LIBSSH2_SESSION *session)
     return err > 0;
 }
 
+static int test_knownhost_check_raw_key(LIBSSH2_SESSION *session)
+{
+    /* an ssh-ed25519 host key in the blob form libssh2_session_hostkey()
+       returns, and the same key as a known_hosts file stores it */
+    static const unsigned char rawkey[] = {
+        0x00, 0x00, 0x00, 0x0b, 's', 's', 'h', '-',
+        'e', 'd', '2', '5', '5', '1', '9',
+        0x00, 0x00, 0x00, 0x20,
+        0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+        0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
+        0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
+        0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f
+    };
+    static const char line[] =
+        "host.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYH"
+        "CAkKCwwNDg8QERITFBUWFxgZGhscHR4f\n";
+    const int typemask =
+        LIBSSH2_KNOWNHOST_TYPE_PLAIN |
+        LIBSSH2_KNOWNHOST_KEYENC_RAW |
+        LIBSSH2_KNOWNHOST_KEY_ED25519;
+    unsigned char otherkey[sizeof(rawkey)];
+    LIBSSH2_KNOWNHOSTS *hosts;
+    int err = 0;
+    int rc;
+
+    hosts = libssh2_knownhost_init(session);
+    if(!hosts) {
+        fprintf(stderr, "libssh2_knownhost_init() failed\n");
+        return 1;
+    }
+
+    rc = libssh2_knownhost_readline(hosts, line, sizeof(line) - 1,
+                                    LIBSSH2_KNOWNHOST_FILE_OPENSSH);
+    if(rc) {
+        fprintf(stderr, "libssh2_knownhost_readline() failed: %d\n", rc);
+        libssh2_knownhost_free(hosts);
+        return 1;
+    }
+
+    rc = libssh2_knownhost_checkp(hosts, "host.example.com", 22,
+                                  (const char *)rawkey, sizeof(rawkey),
+                                  typemask, NULL);
+    if(rc != LIBSSH2_KNOWNHOST_CHECK_MATCH) {
+        fprintf(stderr, "knownhost raw key: expected MATCH(%d) got %d\n",
+                LIBSSH2_KNOWNHOST_CHECK_MATCH, rc);
+        err = 1;
+    }
+
+    /* a key that differs in one byte must still be reported as changed */
+    memcpy(otherkey, rawkey, sizeof(otherkey));
+    otherkey[sizeof(otherkey) - 1] ^= 0x01;
+
+    rc = libssh2_knownhost_checkp(hosts, "host.example.com", 22,
+                                  (const char *)otherkey, sizeof(otherkey),
+                                  typemask, NULL);
+    if(rc != LIBSSH2_KNOWNHOST_CHECK_MISMATCH) {
+        fprintf(stderr, "knownhost raw key: expected MISMATCH(%d) got %d\n",
+                LIBSSH2_KNOWNHOST_CHECK_MISMATCH, rc);
+        err = 1;
+    }
+
+    libssh2_knownhost_free(hosts);
+
+    return err;
+}
+
 static int test_ssh2_dh_validate(void)
 {
     struct tbn {
@@ -826,6 +892,7 @@ int main(int argc, char *argv[])
 
     rc = test_ssh2_base64_decode(session);
     rc |= test_knownhost_ipv6(session);
+    rc |= test_knownhost_check_raw_key(session);
     rc |= test_ssh2_dh_validate();
     rc |= test_ssh2_bn_from_bin();
     rc |= test_ssh2_scp_parse_c_fields();
