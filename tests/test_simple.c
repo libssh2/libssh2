@@ -376,6 +376,43 @@ static int test_ssh2_bn_from_bin(void)
     return rc;
 }
 
+#if LIBSSH2_RSA
+/* An OpenSSH-format sk-ecdsa private key must not load as an RSA key.
+   The key file is located without `srcdir_path()`, because referencing
+   session_fixture.c pulls in runner.c's `main()` in unity builds. */
+static int test_ssh2_rsa_new_priv_sk_ecdsa(LIBSSH2_SESSION *session)
+{
+    const char *srcdir = getenv("srcdir");
+    char path[512];
+    char *key;
+    size_t key_len;
+    ssh2_rsa_ctx *rsa = NULL;
+    int len;
+    int rc = 0;
+
+    len = snprintf(path, sizeof(path), "%s/keys/id_ecdsa_openssh_sk",
+                   srcdir && *srcdir ? srcdir : ".");
+    if(len < 0 || (size_t)len >= sizeof(path)) {
+        fprintf(stderr, "sk-ecdsa key path too long\n");
+        return 1;
+    }
+
+    if(ssh2_file_to_blob(session, path, &key, &key_len)) {
+        fprintf(stderr, "ssh2_file_to_blob() failed for '%s'\n", path);
+        return 1;
+    }
+
+    if(!ssh2_rsa_new_priv(&rsa, session, NULL, key, key_len, NULL)) {
+        fprintf(stderr, "ssh2_rsa_new_priv() accepted an sk-ecdsa key\n");
+        rc = 1;
+    }
+
+    SSH2_FREE(session, key);
+
+    return rc;
+}
+#endif
+
 /* Return codes match scp.c (SCP_C_FIELDS_*). */
 static int test_ssh2_scp_parse_c_fields(void)
 {
@@ -897,6 +934,9 @@ int main(int argc, char *argv[])
     rc |= test_ssh2_bn_from_bin();
     rc |= test_ssh2_scp_parse_c_fields();
     rc |= test_sftp_mkdir_resume_fail_cleanup();
+#if LIBSSH2_RSA
+    rc |= test_ssh2_rsa_new_priv_sk_ecdsa(session);
+#endif
 #if LIBSSH2_RSA_SHA2
     rc |= test_userauth_sign_algs_fail_cleanup(session);
 #endif
