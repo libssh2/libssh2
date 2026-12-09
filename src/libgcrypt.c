@@ -250,7 +250,7 @@ int ssh2_rsa_new_priv(ssh2_rsa_ctx **rsa,
                       const char *passphrase)
 {
     unsigned char *data, *save_data;
-    size_t datalen;
+    size_t datalen, save_datalen;
     int ret;
     unsigned char *n, *e, *d, *p, *q, *e1, *e2, *coeff;
     unsigned int nlen, elen, dlen, plen, qlen, e1len, e2len, coefflen;
@@ -262,6 +262,7 @@ int ssh2_rsa_new_priv(ssh2_rsa_ctx **rsa,
         return -1;
 
     save_data = data;
+    save_datalen = datalen;
 
     if(ssh2_pem_decode_sequence(&data, &datalen)) {
         ret = -1;
@@ -348,7 +349,7 @@ int ssh2_rsa_new_priv(ssh2_rsa_ctx **rsa,
     ret = 0;
 
 fail:
-    SSH2_FREE(session, save_data);
+    ssh2_zero_free(session, save_data, save_datalen);
     return ret;
 }
 #endif
