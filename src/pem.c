@@ -279,8 +279,10 @@ int ssh2_pem_parse(LIBSSH2_SESSION *session,
             hok &= ssh2_hash_update(&ctx, iv, 8);
             hok &= ssh2_hash_final(&ctx, secret, SSH2_MD5_DIG_LEN);
         }
-        if(!hok)
+        if(!hok) {
+            ssh2_explicit_zero(secret, sizeof(secret));
             goto out;
+        }
         if(method->secret_len > SSH2_MD5_DIG_LEN) {
             hok = ssh2_hash_init(&ctx, SSH2_MD5_ALG);
             if(hok) {
@@ -290,8 +292,10 @@ int ssh2_pem_parse(LIBSSH2_SESSION *session,
                 hok &= ssh2_hash_final(&ctx, secret + SSH2_MD5_DIG_LEN,
                                        SSH2_MD5_DIG_LEN);
             }
-            if(!hok)
+            if(!hok) {
+                ssh2_explicit_zero(secret, sizeof(secret));
                 goto out;
+            }
         }
 
         /* Initialize the decryption */
@@ -820,7 +824,8 @@ static int pem_read_asn1_length(const unsigned char *data,
 
     if(*len >= 0x80) {
         lenlen = *len & 0x7F;
-        if(1 + lenlen > datalen)
+        /* 0x80 is the indefinite form and carries no length octets */
+        if(lenlen < 1 || 1 + lenlen > datalen)
             return -1;
         *len = data[1];
         if(lenlen > 1) {

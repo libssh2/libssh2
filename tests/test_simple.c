@@ -233,6 +233,72 @@ static int test_knownhost_ipv6(LIBSSH2_SESSION *session)
     return err > 0;
 }
 
+static int test_knownhost_check_raw_key(LIBSSH2_SESSION *session)
+{
+    /* an ssh-ed25519 host key in the blob form libssh2_session_hostkey()
+       returns, and the same key as a known_hosts file stores it */
+    static const unsigned char rawkey[] = {
+        0x00, 0x00, 0x00, 0x0b, 's', 's', 'h', '-',
+        'e', 'd', '2', '5', '5', '1', '9',
+        0x00, 0x00, 0x00, 0x20,
+        0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+        0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
+        0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
+        0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f
+    };
+    static const char line[] =
+        "host.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYH"
+        "CAkKCwwNDg8QERITFBUWFxgZGhscHR4f\n";
+    const int typemask =
+        LIBSSH2_KNOWNHOST_TYPE_PLAIN |
+        LIBSSH2_KNOWNHOST_KEYENC_RAW |
+        LIBSSH2_KNOWNHOST_KEY_ED25519;
+    unsigned char otherkey[sizeof(rawkey)];
+    LIBSSH2_KNOWNHOSTS *hosts;
+    int err = 0;
+    int rc;
+
+    hosts = libssh2_knownhost_init(session);
+    if(!hosts) {
+        fprintf(stderr, "libssh2_knownhost_init() failed\n");
+        return 1;
+    }
+
+    rc = libssh2_knownhost_readline(hosts, line, sizeof(line) - 1,
+                                    LIBSSH2_KNOWNHOST_FILE_OPENSSH);
+    if(rc) {
+        fprintf(stderr, "libssh2_knownhost_readline() failed: %d\n", rc);
+        libssh2_knownhost_free(hosts);
+        return 1;
+    }
+
+    rc = libssh2_knownhost_checkp(hosts, "host.example.com", 22,
+                                  (const char *)rawkey, sizeof(rawkey),
+                                  typemask, NULL);
+    if(rc != LIBSSH2_KNOWNHOST_CHECK_MATCH) {
+        fprintf(stderr, "knownhost raw key: expected MATCH(%d) got %d\n",
+                LIBSSH2_KNOWNHOST_CHECK_MATCH, rc);
+        err = 1;
+    }
+
+    /* a key that differs in one byte must still be reported as changed */
+    memcpy(otherkey, rawkey, sizeof(otherkey));
+    otherkey[sizeof(otherkey) - 1] ^= 0x01;
+
+    rc = libssh2_knownhost_checkp(hosts, "host.example.com", 22,
+                                  (const char *)otherkey, sizeof(otherkey),
+                                  typemask, NULL);
+    if(rc != LIBSSH2_KNOWNHOST_CHECK_MISMATCH) {
+        fprintf(stderr, "knownhost raw key: expected MISMATCH(%d) got %d\n",
+                LIBSSH2_KNOWNHOST_CHECK_MISMATCH, rc);
+        err = 1;
+    }
+
+    libssh2_knownhost_free(hosts);
+
+    return err;
+}
+
 static int test_ssh2_dh_validate(void)
 {
     struct tbn {
@@ -378,6 +444,37 @@ static int test_ssh2_scp_parse_c_fields(void)
     return err > 0;
 }
 
+/* A 0x80 length octet is the DER indefinite form and carries no length
+   octets. It must be rejected without reading past the element. The byte
+   after the 2-byte span is zero so that a parser reading it would take the
+   element as empty and accept it. */
+static int test_ssh2_pem_decode_indefinite(void)
+{
+    unsigned char seq[3] = { 0x30, 0x80, 0x00 };
+    unsigned char integer[3] = { 0x02, 0x80, 0x00 };
+    unsigned char *p;
+    unsigned char *i = NULL;
+    unsigned int ilen = 0;
+    size_t len;
+    int err = 0;
+
+    p = seq;
+    len = 2;
+    if(ssh2_pem_decode_sequence(&p, &len) == 0) {
+        fprintf(stderr, "pem_decode_sequence accepted indefinite length\n");
+        err++;
+    }
+
+    p = integer;
+    len = 2;
+    if(ssh2_pem_decode_integer(&p, &len, &i, &ilen) == 0) {
+        fprintf(stderr, "pem_decode_integer accepted indefinite length\n");
+        err++;
+    }
+
+    return err > 0;
+}
+
 #if LIBSSH2_RSA_SHA2
 static int test_userauth_sign_algs_fail_cleanup(LIBSSH2_SESSION *session)
 {
@@ -414,6 +511,43 @@ static int test_userauth_sign_algs_fail_cleanup(LIBSSH2_SESSION *session)
     SSH2_SAFEFREE(session, session->server_sign_algorithms);
 
     return err > 0;
+}
+#endif
+
+#if LIBSSH2_ECDSA
+static int test_sk_ecdsa_truncated_privkey(LIBSSH2_SESSION *session)
+{
+    /* sk-ecdsa OpenSSH private key that ends right after the EC point,
+       without the application, flags and key handle fields */
+    static const char key[] =
+        "-----BEGIN OPENSSH PRIVATE KEY-----\n"
+        "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAfwAAACJz\n"
+        "ay1lY2RzYS1zaGEyLW5pc3RwMjU2QG9wZW5zc2guY29tAAAACG5pc3RwMjU2AAAA\n"
+        "QQRrF9Hy4SxCR/i85uVjpEDydwN9gS3rM6D0oTlF2JjClk/jQuL+Gn+bjufrSnwP\n"
+        "nhYrzjNXazFezsu2QGg3v1H1AAAABHNzaDoAAAB/AAAAAQAAAAEAAAAic2stZWNk\n"
+        "c2Etc2hhMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEaxfR\n"
+        "8uEsQkf4vOblY6RA8ncDfYEt6zOg9KE5RdiYwpZP40Li/hp/m47n60p8D54WK84z\n"
+        "V2sxXs7LtkBoN79R9Q==\n"
+        "-----END OPENSSH PRIVATE KEY-----\n";
+    char *method = NULL;
+    unsigned char *pubkeydata = NULL;
+    size_t pubkeydata_len = 0;
+    int rc;
+
+    rc = ssh2_pub_privkey(session, &method, &pubkeydata, &pubkeydata_len,
+                          NULL, key, sizeof(key) - 1, NULL);
+    if(rc == 0) {
+        fprintf(stderr, "sk-ecdsa truncated private key accepted "
+                "(method %p, pubkey %p)\n",
+                (void *)method, (void *)pubkeydata);
+        if(method)
+            SSH2_FREE(session, method);
+        if(pubkeydata)
+            SSH2_FREE(session, pubkeydata);
+        return 1;
+    }
+
+    return 0;
 }
 #endif
 
@@ -1870,12 +2004,17 @@ int main(int argc, char *argv[])
 
     rc = test_ssh2_base64_decode(session);
     rc |= test_knownhost_ipv6(session);
+    rc |= test_knownhost_check_raw_key(session);
     rc |= test_ssh2_dh_validate();
     rc |= test_ssh2_bn_from_bin();
     rc |= test_ssh2_scp_parse_c_fields();
+    rc |= test_ssh2_pem_decode_indefinite();
     rc |= test_sftp_mkdir_resume_fail_cleanup();
 #if LIBSSH2_RSA_SHA2
     rc |= test_userauth_sign_algs_fail_cleanup(session);
+#endif
+#if LIBSSH2_ECDSA
+    rc |= test_sk_ecdsa_truncated_privkey(session);
 #endif
     rc |= test_sftp_symlink_name_reply(session);
     rc |= test_sftp_fstat_status_ok(session);

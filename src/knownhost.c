@@ -639,6 +639,7 @@ static int knownhost_check(LIBSSH2_KNOWNHOSTS *hosts,
 
         /* make the key point to this */
         key = keyalloc;
+        keylen = nlen;
     }
 
     do {
@@ -696,7 +697,8 @@ static int knownhost_check(LIBSSH2_KNOWNHOSTS *hosts,
                    (host_key_type == 0 ||
                     host_key_type == known_key_type)) {
                     /* hostname and key type match, now compare the keys */
-                    if(!strcmp(key, node->key)) {
+                    if(keylen == strlen(node->key) &&
+                       !memcmp(key, node->key, keylen)) {
                         /* they match! */
                         if(store)
                             *store = knownhost_to_external(node);

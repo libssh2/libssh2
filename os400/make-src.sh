@@ -79,6 +79,7 @@ fi
 
 #       Get source list.
 
+# shellcheck disable=SC2016
 sed -e ':begin'                                                         \
   -e '/\\$/{'                                                           \
   -e 's/\\$/ /'                                                         \
