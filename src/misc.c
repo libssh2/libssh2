@@ -836,6 +836,31 @@ void ssh2_string_buf_free(LIBSSH2_SESSION *session, struct string_buf *buf)
     SSH2_FREE(session, buf);
 }
 
+void ssh2_string_buf_init(struct string_buf *buf, unsigned char *data,
+                          size_t len)
+{
+    if(!buf)
+        return;
+
+    buf->data = data;
+    buf->dataptr = data;
+    buf->len = data ? len : 0;
+}
+
+size_t ssh2_string_buf_left(const struct string_buf *buf)
+{
+    size_t offset;
+
+    if(!buf || !buf->data || !buf->dataptr || buf->dataptr < buf->data)
+        return 0;
+
+    offset = (size_t)(buf->dataptr - buf->data);
+    if(offset >= buf->len)
+        return 0;
+
+    return buf->len - offset;
+}
+
 int ssh2_get_byte(struct string_buf *buf, unsigned char *out)
 {
     if(!ssh2_check_length(buf, 1))
@@ -925,6 +950,17 @@ int ssh2_get_chars(struct string_buf *buf, char **outbuf, size_t *outlen)
     return 0;
 }
 
+int ssh2_skip_bytes(struct string_buf *buf, size_t len)
+{
+    if(!ssh2_check_length(buf, len))
+        return -1;
+
+    if(len)
+        buf->dataptr += len;
+
+    return 0;
+}
+
 int ssh2_copy_string(LIBSSH2_SESSION *session, struct string_buf *buf,
                      unsigned char **outbuf, size_t *outlen)
 {
@@ -992,15 +1028,27 @@ int ssh2_get_bignum_bytes(struct string_buf *buf, unsigned char **outbuf,
    before reading the buffer content */
 int ssh2_check_length(struct string_buf *buf, size_t requested_len)
 {
-    unsigned char *endp = &buf->data[buf->len];
-    size_t left = endp - buf->dataptr;
-    return requested_len <= left && left <= buf->len;
+    size_t offset;
+
+    if(!buf)
+        return 0;
+
+    if(!buf->data)
+        return requested_len == 0 && buf->len == 0 && buf->dataptr == NULL;
+
+    if(!buf->dataptr || buf->dataptr < buf->data)
+        return 0;
+
+    offset = (size_t)(buf->dataptr - buf->data);
+    if(offset > buf->len)
+        return 0;
+
+    return requested_len <= buf->len - offset;
 }
 
 int ssh2_eob(struct string_buf *buf)
 {
-    unsigned char *endp = &buf->data[buf->len];
-    return buf->dataptr >= endp;
+    return ssh2_string_buf_left(buf) == 0;
 }
 
 int ssh2_timingsafe_bcmp(const void *b1, const void *b2, size_t n)
