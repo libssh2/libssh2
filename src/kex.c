@@ -81,6 +81,20 @@ static void kex_value_hash(ssh2_hash_alg hash_alg, size_t digest_len,
     }
 }
 
+/*
+ * Release a buffer produced by kex_value_hash().
+ *
+ * kex_value_hash() allocates data_len + digest_len bytes so that the last
+ * hash block always fits, and it fills every byte it writes with key
+ * material. Wiping only data_len bytes would hand the rest back to the
+ * allocator still holding output derived from the shared secret.
+ */
+static void kex_value_free(LIBSSH2_SESSION *session, unsigned char *data,
+                           size_t data_len, size_t digest_len)
+{
+    ssh2_zero_free(session, data, data_len + digest_len);
+}
+
 static int kex_proc_hostkey(LIBSSH2_SESSION *session, struct string_buf *buf,
                             const struct kmdhgGPshakex_state *exchange_state,
                             unsigned char *data, size_t data_len)
@@ -232,7 +246,8 @@ static int kex_finish(LIBSSH2_SESSION *session,
         kex_value_hash(hash_alg, digest_len, session, exchange_state,
                        &secret, session->local.crypt->secret_len, "C");
         if(!secret) {
-            SSH2_FREE(session, iv);
+            kex_value_free(session, iv, session->local.crypt->iv_len,
+                           digest_len);
             return ssh2_err(session, LIBSSH2_ERROR_KEX_FAILURE,
                             "Unable to derive secret for key exchange");
         }
@@ -240,16 +255,20 @@ static int kex_finish(LIBSSH2_SESSION *session,
         if(session->local.crypt->init(session, session->local.crypt, iv,
                                       &free_iv, secret, &free_secret, 1, 0,
                                       &session->local.crypt_abstract)) {
-            SSH2_FREE(session, iv);
-            SSH2_FREE(session, secret);
+            kex_value_free(session, iv, session->local.crypt->iv_len,
+                           digest_len);
+            kex_value_free(session, secret,
+                           session->local.crypt->secret_len, digest_len);
             return ssh2_err(session, LIBSSH2_ERROR_KEX_FAILURE,
                             "Unable to initialize local encryption context");
         }
 
         if(free_iv)
-            ssh2_zero_free(session, iv, session->local.crypt->iv_len);
+            kex_value_free(session, iv, session->local.crypt->iv_len,
+                           digest_len);
         if(free_secret)
-            ssh2_zero_free(session, secret, session->local.crypt->secret_len);
+            kex_value_free(session, secret,
+                           session->local.crypt->secret_len, digest_len);
     }
     ssh2_deb((session, LIBSSH2_TRACE_KEX,
               "Client to Server IV and Key calculated"));
@@ -272,7 +291,8 @@ static int kex_finish(LIBSSH2_SESSION *session,
         kex_value_hash(hash_alg, digest_len, session, exchange_state,
                        &secret, session->remote.crypt->secret_len, "D");
         if(!secret) {
-            SSH2_FREE(session, iv);
+            kex_value_free(session, iv, session->remote.crypt->iv_len,
+                           digest_len);
             return ssh2_err(session, LIBSSH2_ERROR_KEX_FAILURE,
                             "Failed to derive remote encryption secret during "
                             "key exchange");
@@ -280,16 +300,20 @@ static int kex_finish(LIBSSH2_SESSION *session,
         if(session->remote.crypt->init(session, session->remote.crypt, iv,
                                        &free_iv, secret, &free_secret, 0, 0,
                                        &session->remote.crypt_abstract)) {
-            SSH2_FREE(session, iv);
-            SSH2_FREE(session, secret);
+            kex_value_free(session, iv, session->remote.crypt->iv_len,
+                           digest_len);
+            kex_value_free(session, secret,
+                           session->remote.crypt->secret_len, digest_len);
             return ssh2_err(session, LIBSSH2_ERROR_KEX_FAILURE,
                             "Failed to initialize remote encryption context");
         }
 
         if(free_iv)
-            ssh2_zero_free(session, iv, session->remote.crypt->iv_len);
+            kex_value_free(session, iv, session->remote.crypt->iv_len,
+                           digest_len);
         if(free_secret)
-            ssh2_zero_free(session, secret, session->remote.crypt->secret_len);
+            kex_value_free(session, secret,
+                           session->remote.crypt->secret_len, digest_len);
     }
     ssh2_deb((session, LIBSSH2_TRACE_KEX,
               "Server to Client IV and Key calculated"));
@@ -311,7 +335,8 @@ static int kex_finish(LIBSSH2_SESSION *session,
         session->local.mac->init(session, key, &free_key,
                                  &session->local.mac_abstract);
         if(free_key)
-            ssh2_zero_free(session, key, session->local.mac->key_len);
+            kex_value_free(session, key, session->local.mac->key_len,
+                           digest_len);
     }
     ssh2_deb((session, LIBSSH2_TRACE_KEX,
               "Client to Server HMAC Key calculated"));
@@ -333,7 +358,8 @@ static int kex_finish(LIBSSH2_SESSION *session,
         session->remote.mac->init(session, key, &free_key,
                                   &session->remote.mac_abstract);
         if(free_key)
-            ssh2_zero_free(session, key, session->remote.mac->key_len);
+            kex_value_free(session, key, session->remote.mac->key_len,
+                           digest_len);
     }
     ssh2_deb((session, LIBSSH2_TRACE_KEX,
               "Server to Client HMAC Key calculated"));
