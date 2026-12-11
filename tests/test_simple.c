@@ -33,6 +33,7 @@
 
 #include "libssh2_priv.h"
 #include "libssh2_sftp.h"
+#include "channel.h"
 #include "sftp.h"
 #include "transport.h"
 
@@ -902,6 +903,81 @@ static int test_transport_empty_payload(void)
     return err > 0;
 }
 
+static uint32_t window_adjust_granted;
+static int window_adjust_send_calls;
+
+/* would-block at first, then let the packet through and note the grant */
+static LIBSSH2_SEND_FUNC(test_window_adjust_send)
+{
+    const unsigned char *p = buffer;
+
+    (void)socket;
+    (void)flags;
+    (void)abstract;
+
+    if(!window_adjust_send_calls++)
+        return -EAGAIN;
+
+    /* packet_length(4) + padding_length(1) + type(1) + channel(4) */
+    if(length >= 14 && p[5] == SSH_MSG_CHANNEL_WINDOW_ADJUST)
+        window_adjust_granted = ssh2_ntohu32(p + 10);
+
+    return (ssize_t)length;
+}
+
+static int test_channel_window_adjust_resume(void)
+{
+    LIBSSH2_SESSION *session;
+    LIBSSH2_CHANNEL *channel;
+    int rc;
+    int err = 0;
+
+    session = libssh2_session_init();
+    if(!session)
+        return 1;
+
+    channel = SSH2_CALLOC(session, sizeof(*channel));
+    if(!channel) {
+        libssh2_session_free(session);
+        return 1;
+    }
+
+    session->send_cb = test_window_adjust_send;
+    session->socket_state = SSH2_SOCKET_CONNECTED;
+    libssh2_session_set_blocking(session, 0);
+
+    channel->session = session;
+    channel->remote.window_size_initial = LIBSSH2_CHANNEL_WINDOW_DEFAULT;
+    ssh2_list_add(&session->channels, &channel->node);
+
+    rc = ssh2_channel_receive_window_adjust(channel, 1024, 1, NULL);
+    if(rc != LIBSSH2_ERROR_EAGAIN) {
+        fprintf(stderr, "window adjust: first call rc=%d (want %d)\n",
+                rc, LIBSSH2_ERROR_EAGAIN);
+        err++;
+    }
+
+    /* the resumed call asks for a larger amount than the pending packet,
+       which still grants the 1024 bytes built above */
+    rc = ssh2_channel_receive_window_adjust(channel, 500000, 0, NULL);
+    if(rc) {
+        fprintf(stderr, "window adjust: resumed call rc=%d (want 0)\n", rc);
+        err++;
+    }
+
+    if(window_adjust_granted != 1024 ||
+       channel->remote.window_size != window_adjust_granted) {
+        fprintf(stderr, "window adjust: window %u, granted %u (want 1024)\n",
+                channel->remote.window_size, window_adjust_granted);
+        err++;
+    }
+
+    session->socket_state = SSH2_SOCKET_DISCONNECTED;
+    libssh2_session_free(session);
+
+    return err > 0;
+}
+
 int main(int argc, char *argv[])
 {
     LIBSSH2_SESSION *session;
@@ -942,6 +1018,7 @@ int main(int argc, char *argv[])
 #endif
 
     rc |= test_transport_empty_payload();
+    rc |= test_channel_window_adjust_resume();
 
     libssh2_session_free(session);
 
