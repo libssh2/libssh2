@@ -902,6 +902,111 @@ static int test_transport_empty_payload(void)
     return err > 0;
 }
 
+static LIBSSH2_SEND_FUNC(transport_sink_send)
+{
+    (void)socket;
+    (void)buffer;
+    (void)flags;
+    (void)abstract;
+    return (ssize_t)length;
+}
+
+/* append a name-list of every method of this build: an empty list if the
+   build has none or does not list them */
+static size_t kexinit_name_list(LIBSSH2_SESSION *session, int method_type,
+                                unsigned char *buf)
+{
+    const char **algs = NULL;
+    size_t len = 4;
+    int count;
+    int i;
+
+    count = libssh2_session_supported_algs(session, method_type, &algs);
+    for(i = 0; i < count; i++) {
+        const char *name = algs[i];
+        if(i)
+            buf[len++] = ',';
+        while(*name)
+            buf[len++] = (unsigned char)*name++;
+    }
+    if(algs)
+        libssh2_free(session, (void *)algs);
+
+    ssh2_htonu32(buf, (uint32_t)(len - 4));
+    return len;
+}
+
+static int test_transport_rekey_partial_payload(void)
+{
+    /* an unencrypted SSH_MSG_KEXINIT from the peer, then the first 8 bytes of
+       a 16-byte packet: the KEXINIT starts a key re-exchange, whose own read
+       allocates the payload of the partial packet and returns EAGAIN */
+    static const unsigned char partial[] = {
+        0, 0, 0, 12, 6, SSH_MSG_IGNORE, 0, 0
+    };
+    unsigned char feed[8192];
+    unsigned char *kexinit = feed + 5;
+    size_t len = 0;
+    size_t padding;
+    int method_type;
+    LIBSSH2_SESSION *session;
+    int rc;
+    int err = 0;
+
+    session = libssh2_session_init();
+    if(!session)
+        return 1;
+
+    kexinit[len++] = SSH_MSG_KEXINIT;
+    memset(kexinit + len, 0x42, 16); /* cookie */
+    len += 16;
+    /* kex, host key, ciphers, MACs, compression and languages, in the order
+       of SSH_MSG_KEXINIT */
+    for(method_type = LIBSSH2_METHOD_KEX;
+        method_type <= LIBSSH2_METHOD_LANG_SC; method_type++)
+        len += kexinit_name_list(session, method_type, kexinit + len);
+    kexinit[len++] = 0; /* first_kex_packet_follows */
+    memset(kexinit + len, 0, 4); /* reserved */
+    len += 4;
+
+    padding = 8 - ((5 + len) % 8);
+    if(padding < 4)
+        padding += 8;
+    ssh2_htonu32(feed, (uint32_t)(1 + len + padding));
+    feed[4] = (unsigned char)padding;
+    memset(kexinit + len, 0, padding);
+    len += 5 + padding;
+
+    memcpy(feed + len, partial, sizeof(partial));
+    len += sizeof(partial);
+
+    session->recv_cb = transport_feed_recv;
+    session->send_cb = transport_sink_send;
+    session->socket_state = SSH2_SOCKET_CONNECTED;
+    libssh2_session_set_blocking(session, 0);
+    transport_feed = feed;
+    transport_feed_len = len;
+
+    rc = ssh2_transport_read(session);
+    if(rc != LIBSSH2_ERROR_EAGAIN) {
+        fprintf(stderr, "transport rekey partial payload: rc=%d (want %d)\n",
+                rc, LIBSSH2_ERROR_EAGAIN);
+        err++;
+    }
+
+    /* the partial packet must keep its buffer: the next read writes the rest
+       of the packet through p->wptr and parses p->payload */
+    if(session->packet.total_num && !session->packet.payload) {
+        fprintf(stderr, "transport rekey partial payload: payload of the "
+                "partial packet dropped\n");
+        err++;
+    }
+
+    libssh2_session_free(session);
+
+    return err > 0;
+}
+
 int main(int argc, char *argv[])
 {
     LIBSSH2_SESSION *session;
@@ -942,6 +1047,7 @@ int main(int argc, char *argv[])
 #endif
 
     rc |= test_transport_empty_payload();
+    rc |= test_transport_rekey_partial_payload();
 
     libssh2_session_free(session);
 
