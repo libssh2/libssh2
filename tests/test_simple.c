@@ -902,6 +902,120 @@ static int test_transport_empty_payload(void)
     return err > 0;
 }
 
+static int packet_open_send_rc;
+static long packet_open_live;
+
+static LIBSSH2_SEND_FUNC(packet_open_send)
+{
+    (void)socket;
+    (void)buffer;
+    (void)flags;
+    (void)abstract;
+
+    if(packet_open_send_rc)
+        return packet_open_send_rc;
+
+    return (ssize_t)length;
+}
+
+static LIBSSH2_ALLOC_FUNC(packet_open_alloc)
+{
+    (void)abstract;
+    packet_open_live++;
+    return malloc(count);
+}
+
+static LIBSSH2_FREE_FUNC(packet_open_free)
+{
+    (void)abstract;
+    if(ptr)
+        packet_open_live--;
+    free(ptr);
+}
+
+static LIBSSH2_REALLOC_FUNC(packet_open_realloc)
+{
+    (void)abstract;
+    if(!ptr)
+        packet_open_live++;
+    return realloc(ptr, count);
+}
+
+static LIBSSH2_X11_OPEN_FUNC(packet_open_x11)
+{
+    (void)session;
+    (void)channel;
+    (void)shost;
+    (void)sport;
+    (void)abstract;
+}
+
+/* SSH_MSG_CHANNEL_OPEN "x11": sender channel 7, window 65536,
+   max packet 32768, originator "hi":9000 */
+static const unsigned char packet_open_x11_request[] = {
+    0, 0, 0, 36, 5,
+    SSH_MSG_CHANNEL_OPEN,
+    0, 0, 0, 3, 'x', '1', '1',
+    0, 0, 0, 7,
+    0, 1, 0, 0,
+    0, 0, 0x80, 0,
+    0, 0, 0, 2, 'h', 'i',
+    0, 0, 0x23, 0x28,
+    0, 0, 0, 0, 0
+};
+
+static int test_packet_x11_open_case(int send_rc, const char *what)
+{
+    LIBSSH2_SESSION *session;
+    int err = 0;
+
+    packet_open_live = 0;
+    packet_open_send_rc = send_rc;
+
+    session = libssh2_session_init_ex(packet_open_alloc, packet_open_free,
+                                      packet_open_realloc, NULL);
+    if(!session)
+        return 1;
+
+    libssh2_session_set_blocking(session, 0);
+    session->recv_cb = transport_feed_recv;
+    session->send_cb = packet_open_send;
+    session->x11 = packet_open_x11;
+
+    transport_feed = packet_open_x11_request;
+    transport_feed_len = sizeof(packet_open_x11_request);
+
+    (void)ssh2_transport_read(session);
+
+    /* let the teardown send go through */
+    packet_open_send_rc = 0;
+    transport_feed = NULL;
+    transport_feed_len = 0;
+
+    while(libssh2_session_free(session) == LIBSSH2_ERROR_EAGAIN)
+        ;
+
+    if(packet_open_live) {
+        fprintf(stderr, "x11 open (%s): %ld allocation(s) leaked\n",
+                what, packet_open_live);
+        err++;
+    }
+
+    return err > 0;
+}
+
+static int test_packet_x11_open(void)
+{
+    int err = 0;
+
+    /* confirmation blocked, session torn down while the open is pending */
+    err |= test_packet_x11_open_case(-EAGAIN, "would block");
+    /* confirmation failed outright */
+    err |= test_packet_x11_open_case(-EPIPE, "send error");
+
+    return err;
+}
+
 int main(int argc, char *argv[])
 {
     LIBSSH2_SESSION *session;
@@ -942,6 +1056,7 @@ int main(int argc, char *argv[])
 #endif
 
     rc |= test_transport_empty_payload();
+    rc |= test_packet_x11_open();
 
     libssh2_session_free(session);
 

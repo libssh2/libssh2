@@ -48,6 +48,7 @@
 #include "session.h"
 #include "channel.h"
 #include "mac.h"
+#include "packet.h"
 
 #ifdef _WIN32
 #define libssh2_usec_t long
@@ -1008,6 +1009,7 @@ static int session_free(LIBSSH2_SESSION *session)
         SSH2_FREE(session, session->direct_message);
     if(session->fwdLstn_packet)
         SSH2_FREE(session, session->fwdLstn_packet);
+    ssh2_packet_open_state_free(session);
     if(session->pkeyInit_data)
         SSH2_FREE(session, session->pkeyInit_data);
     if(session->scpRecv_command)
