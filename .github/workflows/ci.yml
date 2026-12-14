@@ -128,6 +128,7 @@ jobs:
           cache: false
           path-type: inherit
           install: >-
+            unzip
             mingw-w64-ucrt-x86_64-zlib mingw-w64-ucrt-x86_64-libgcrypt mingw-w64-ucrt-x86_64-openssl mingw-w64-ucrt-x86_64-mbedtls
 
       - name: 'install packages'
@@ -867,6 +868,7 @@ jobs:
           msystem: ${{ matrix.sys }}
           suppress-deprecation-warnings: 'msystem-mingw64 msystem-mingw32'
           install: >-
+            unzip
             mingw-w64-${{ matrix.env }}-cc
             mingw-w64-${{ matrix.env }}-${{ matrix.build == 'AM' && 'autotools' || 'cmake' }} ${{ matrix.build == 'AM' && 'make' || '' }}
             mingw-w64-${{ matrix.env }}-openssl
