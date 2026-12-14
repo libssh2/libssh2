@@ -1193,9 +1193,9 @@ jobs:
               install: 'autoconf automake libtool gettext',
               options: '--with-crypto=openssl' }
 
-          - { os: 'freebsd'     , version: '14.5',  build: 'CM', arch: 'arm64' , cc: 'clang', desc: 'openssl skiprun',
-              install: 'cmake-core ninja',
-              options: '-DCRYPTO_BACKEND=OpenSSL' }
+          # { os: 'freebsd'     , version: '14.5',  build: 'CM', arch: 'arm64' , cc: 'clang', desc: 'openssl skiprun',
+          #   install: 'cmake-core ninja',
+          #   options: '-DCRYPTO_BACKEND=OpenSSL' }
 
           # https://app.midnightbsd.org/
           # https://man.midnightbsd.org/cgi-bin/man.cgi/mport
