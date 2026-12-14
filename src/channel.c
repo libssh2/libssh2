@@ -830,7 +830,12 @@ static int channel_setenv(LIBSSH2_CHANNEL *channel,
     if(channel->setenv_state == ssh2_NB_state_idle) {
         /* 21 = packet_type(1) + channel_id(4) + request_len(4) +
            request(3)"env" + want_reply(1) + varname_len(4) + value_len(4) */
-        channel->setenv_packet_len = varname_len + value_len + 21;
+        if(varname_len > UINT_MAX - 21U ||
+           value_len > UINT_MAX - 21U - varname_len)
+            return ssh2_err(session, LIBSSH2_ERROR_INVAL,
+                            "setenv lengths too large");
+
+        channel->setenv_packet_len = (size_t)varname_len + value_len + 21;
 
         /* Zero the whole thing out */
         memset(&channel->setenv_packet_requirev_state, 0,
@@ -948,11 +953,11 @@ static int channel_request_pty(LIBSSH2_CHANNEL *channel,
         /* 41 = packet_type(1) + channel(4) + pty_req_len(4) + "pty_req"(7) +
            want_reply(1) + term_len(4) + width(4) + height(4) + width_px(4) +
            height_px(4) + modes_len(4) */
-        if(term_len + modes_len > 256)
+        if(term_len > 256 || modes_len > 256 - term_len)
             return ssh2_err(session, LIBSSH2_ERROR_INVAL,
                             "term + mode lengths too large");
 
-        channel->reqPTY_packet_len = term_len + modes_len + 41;
+        channel->reqPTY_packet_len = (size_t)term_len + modes_len + 41;
 
         /* Zero the whole thing out */
         memset(&channel->reqPTY_packet_requirev_state, 0,
