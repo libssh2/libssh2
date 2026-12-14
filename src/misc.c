@@ -830,9 +830,7 @@ void ssh2_string_buf_free(LIBSSH2_SESSION *session, struct string_buf *buf)
     if(!buf)
         return;
 
-    if(buf->data)
-        SSH2_FREE(session, buf->data);
-
+    ssh2_zero_free(session, buf->data, buf->len);
     SSH2_FREE(session, buf);
 }
 
