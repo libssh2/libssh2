@@ -977,24 +977,25 @@ AC_DEFUN([CURL_CONFIGURE_REENTRANT], [
 dnl LIBSSH2_LIB_HAVE_LINKFLAGS
 dnl --------------------------
 dnl Search an explicit prefix before the linker's default directories.
-dnl Keep the search paths in LIBS so pkg-config also gets them for static links.
+dnl Keep the prefix paths separate from user LDFLAGS for pkg-config.
 dnl
 dnl For convenience, $4 is expanded if [lib]$1 is found.
 
 AC_DEFUN([LIBSSH2_LIB_HAVE_LINKFLAGS], [
   libssh2_save_CPPFLAGS="$CPPFLAGS"
-  libssh2_save_LIBS="$LIBS"
+  libssh2_save_LDFLAGS="$LDFLAGS"
+  libssh2_prefix_ldflags=
 
   case "${with_lib$1_prefix}" in
     yes|no|"") ;;
     *)
       CPPFLAGS="$CPPFLAGS${CPPFLAGS:+ }-I${with_lib$1_prefix}/include"
-      dnl Prepend in reverse order so the linker tries lib before lib64.
-      for libssh2_dir in "${with_lib$1_prefix}/lib64" "${with_lib$1_prefix}/lib"; do
+      for libssh2_dir in "${with_lib$1_prefix}/lib" "${with_lib$1_prefix}/lib64"; do
         if test -d "$libssh2_dir"; then
-          LIBS="-L$libssh2_dir${LIBS:+ }$LIBS"
+          libssh2_prefix_ldflags="${libssh2_prefix_ldflags}-L$libssh2_dir "
         fi
       done
+      LDFLAGS="$libssh2_prefix_ldflags$LDFLAGS"
       ;;
   esac
 
@@ -1004,7 +1005,8 @@ AC_DEFUN([LIBSSH2_LIB_HAVE_LINKFLAGS], [
     $4
   else
     CPPFLAGS="$libssh2_save_CPPFLAGS"
-    LIBS="$libssh2_save_LIBS"
+    LDFLAGS="$libssh2_save_LDFLAGS"
+    libssh2_prefix_ldflags=
   fi
 ])
 
