@@ -22,10 +22,10 @@
 #endif
 
 #include <stdio.h>
-#include <stdlib.h>  /* for getenv() */
+#include <stdlib.h>  /* for atoi(), getenv() */
 
 static const char *hostname = "127.0.0.1";
-static const int port_number = 4711;
+static int port_number = 4711;
 static const char *pubkey = "keys/id_rsa_pem.pub";
 static const char *privkey = "keys/id_rsa_pem";
 static const char *username = "username";
@@ -53,6 +53,7 @@ int main(int argc, char *argv[])
     LIBSSH2_SESSION *session = NULL;
     LIBSSH2_CHANNEL *channel = NULL;
     unsigned int counter;
+    const char *env;
 
 #ifdef _WIN32
     WSADATA wsadata;
@@ -83,6 +84,15 @@ int main(int argc, char *argv[])
 
     if(getenv("PUBKEY"))
         pubkey = getenv("PUBKEY");
+
+    env = getenv("OPENSSH_SERVER_PORT");
+    if(env) {
+        port_number = atoi(env);
+        if(port_number < 1 || port_number > 65535) {
+            fprintf(stderr, "Invalid OPENSSH_SERVER_PORT: '%s'\n", env);
+            return 1;
+        }
+    }
 
     hostaddr = inet_addr(hostname);
     if(hostaddr == (uint32_t)(-1)) {

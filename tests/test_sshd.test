@@ -59,6 +59,15 @@ echo "# sshd executable: '${SSHD}' (${ver})"
 [ -z "${PUBKEY:-}" ]  && export PUBKEY="${d}/keys/id_rsa_pem.pub"
 cakeys="${d}/openssh_server/ca_user_keys.pub"
 
+# for sshd and our test clients:
+export OPENSSH_SERVER_PORT="${OPENSSH_SERVER_PORT:-4711}"
+if [[ ! "${OPENSSH_SERVER_PORT}" =~ ^[1-9][0-9]{0,4}$ ]] || \
+   [ "${OPENSSH_SERVER_PORT}" -gt 65535 ]; then
+  echo "Invalid OPENSSH_SERVER_PORT: '${OPENSSH_SERVER_PORT}'"
+  exit 1
+fi
+echo "# sshd port: ${OPENSSH_SERVER_PORT}"
+
 logfsrv="$(mktemp)"; readonly logfsrv
 logfcli="$(mktemp)"; readonly logfcli
 
@@ -78,7 +87,7 @@ chmod go-rwx \
 # shellcheck disable=SC2086
 "${SSHD}" \
   -f "${SSHD_FIXTURE_CONFIG:-${d}/openssh_server/sshd_config}" \
-  -o 'Port 4711' \
+  -o "Port ${OPENSSH_SERVER_PORT}" \
   -o 'StrictModes no' \
   -h "${d}/openssh_server/ssh_host_rsa_key" \
   -h "${d}/openssh_server/ssh_host_ecdsa_key" \
@@ -125,7 +134,7 @@ if [ -n "${SSH}" ]; then
       -o 'UserKnownHostsFile /dev/null' \
       -o 'ConnectTimeout 3' \
       -i "${PRIVKEY}" \
-      -p 4711 ${SSH_FLAGS:-} localhost exit 2>>"${logfcli}"; do
+      -p "${OPENSSH_SERVER_PORT}" ${SSH_FLAGS:-} localhost exit 2>>"${logfcli}"; do
     ((count++))
     if [[ "${count}" -gt 8 ]]; then
       echo '# giving up waiting for sshd. Tests are expected to fail.'
