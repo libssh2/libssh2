@@ -180,15 +180,13 @@ int ssh2_cipher_crypt(ssh2_cipher_ctx *ctx, SSH2_CIPHER_T(algo),
 
 #if LIBSSH2_AES_GCM
     if(ctx->is_aesgcm) {
-        unsigned char buf[32];
         unsigned char tag[16];  /* GCM authentication tag */
         const int authlen = sizeof(tag);
         const int aadlen = IS_FIRST(firstlast) ? 4 : 0;
         const int authenticationtag = IS_LAST(firstlast) ? authlen : 0;
         size_t cryptlen; /* length of encrypt */
 
-        if(blocksize > sizeof(buf) ||
-           blocksize < (size_t)(aadlen + authenticationtag))
+        if(blocksize < (size_t)(aadlen + authenticationtag))
             return -1;
 
         cryptlen = blocksize - aadlen - authenticationtag;
@@ -206,14 +204,14 @@ int ssh2_cipher_crypt(ssh2_cipher_ctx *ctx, SSH2_CIPHER_T(algo),
                 return -1;
         }
 
-        /* Process payload */
+        /* Process payload in-place, so callers can pass any number of
+           blocks */
         if(cryptlen > 0) {
             olen = 0;
             if(mbedtls_gcm_update(&ctx->u.gcm.ctx,
                                   block + aadlen, cryptlen,
-                                  buf, cryptlen, &olen))
+                                  block + aadlen, cryptlen, &olen))
                 return -1;
-            memcpy(block + aadlen, buf, olen);
         }
 
         ret = 0;
