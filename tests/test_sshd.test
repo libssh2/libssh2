@@ -110,6 +110,19 @@ trap 'kill "${sshdpid}"; echo "# signal killing sshd"; exit 1;' EXIT HUP INT TER
 
 : "started sshd (${sshdpid})"
 
+# sshd exits right away if it cannot start, e.g. when the port is already
+# in use. Stop here then, instead of running the tests against whatever
+# else may be listening on that port.
+check_sshd() {
+  if ! kill -0 "${sshdpid}" 2>/dev/null; then
+    trap '' EXIT HUP INT TERM
+    echo '# sshd exited during startup. sshd log:'
+    sed 's/^/#  /' < "${logfsrv}"
+    echo "Bail out! sshd failed to start on port ${OPENSSH_SERVER_PORT}"
+    exit 1
+  fi
+}
+
 SSH="$(command -v "${SSH:-ssh}" || true)"
 if [ -n "${SSH}" ]; then
   echo "# ssh executable: '${SSH}' ($("${SSH}" -V 2>&1 || true))"
@@ -135,6 +148,7 @@ if [ -n "${SSH}" ]; then
       -o 'ConnectTimeout 3' \
       -i "${PRIVKEY}" \
       -p "${OPENSSH_SERVER_PORT}" ${SSH_FLAGS:-} localhost exit 2>>"${logfcli}"; do
+    check_sshd
     ((count++))
     if [[ "${count}" -gt 8 ]]; then
       echo '# giving up waiting for sshd. Tests are expected to fail.'
@@ -147,9 +161,12 @@ if [ -n "${SSH}" ]; then
     echo '# waiting for sshd...'
     sleep 1
   done
+  # with -d, sshd exits after serving the connection test above
+  [ -z "${DEBUG:-}" ] && check_sshd
 else
   echo '# giving time for sshd to launch...'
   sleep 5
+  check_sshd
 fi
 
 # Run tests
