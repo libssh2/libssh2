@@ -893,6 +893,19 @@ static int agent_sign(LIBSSH2_SESSION *session,
         goto error;
     }
 
+    /* Security key signatures carry a flags byte and a counter after the
+       signature string. The server verifies them too, so return them with
+       the signature string, as libssh2_sign_sk() does. */
+    if(!strcmp(method_name, "sk-ecdsa-sha2-nistp256@openssh.com") ||
+       !strcmp(method_name, "sk-ssh-ed25519@openssh.com")) {
+        if(len - *sig_len < 1 + 4) {
+            rc = LIBSSH2_ERROR_AGENT_PROTOCOL;
+            goto error;
+        }
+        s -= 4;
+        *sig_len += 4 + 1 + 4;
+    }
+
     *sig = SSH2_ALLOC(session, *sig_len);
     if(!*sig) {
         rc = LIBSSH2_ERROR_ALLOC;

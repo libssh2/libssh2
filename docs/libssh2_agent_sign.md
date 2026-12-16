@@ -38,7 +38,10 @@ int libssh2_agent_sign(LIBSSH2_AGENT *agent,
 libssh2_agent_get_identity(3)
 
 *sig* - A pointer to a buffer in which to place the signature. The caller
-is responsible for freeing the signature with LIBSSH2_FREE.
+is responsible for freeing the signature with LIBSSH2_FREE. For security key
+methods (sk-ecdsa-sha2-nistp256@openssh.com and sk-ssh-ed25519@openssh.com),
+it holds the signature as an SSH string, followed by the flags byte and the
+counter.
 
 *s_len* - A pointer to the length of the sig parameter.
 
