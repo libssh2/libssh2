@@ -62,6 +62,8 @@ if(SH_EXECUTABLE)
   endif()
 endif()
 
+# Keep the runner main() separate from the fixtures used by test_ssh2.
+set_source_files_properties(runner.c PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 add_library(runner STATIC ${librunner_la_SOURCES})
 target_compile_definitions(runner PRIVATE "${CRYPTO_BACKEND_DEFINE}")
 target_include_directories(runner PRIVATE
