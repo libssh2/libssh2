@@ -76,7 +76,7 @@ echo "# sshd log: '${logfsrv}'"
 
 SSHD_FLAGS="${SSHD_FLAGS:-}"
 if [ -n "${DEBUG:-}" ]; then
-  # Keep the listener alive across connections and allow it to write its pid file.
+  # Unlike -d, DEBUG2 keeps sshd listening and lets it write its PID file.
   SSHD_FLAGS+=" -e -o LogLevel=DEBUG2"
 else
   SSHD_FLAGS+=" -E ${logfsrv}"
@@ -161,7 +161,8 @@ if [ -n "${SSH}" ]; then
       -o 'UserKnownHostsFile /dev/null' \
       -o 'ConnectTimeout 3' \
       -i "${PRIVKEY}" \
-      -p "${OPENSSH_SERVER_PORT}" ${SSH_FLAGS:-} 127.0.0.1 exit 2>>"${logfcli}"; do
+      -p "${OPENSSH_SERVER_PORT}" ${SSH_FLAGS:-} \
+      127.0.0.1 exit 2>>"${logfcli}"; do
     ((count++))
     if ! kill -0 "${sshdpid}" 2>/dev/null || [[ "${count}" -gt 8 ]]; then
       echo "# sshd did not become ready on 127.0.0.1:${OPENSSH_SERVER_PORT}"
