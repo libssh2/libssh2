@@ -25,7 +25,6 @@
 #include <stdlib.h>  /* for getenv() */
 
 static const char *hostname = "127.0.0.1";
-static const int port_number = 4711;
 static const char *pubkey = "keys/id_rsa_pem.pub";
 static const char *privkey = "keys/id_rsa_pem";
 static const char *username = "username";
@@ -53,6 +52,8 @@ int main(int argc, char *argv[])
     LIBSSH2_SESSION *session = NULL;
     LIBSSH2_CHANNEL *channel = NULL;
     unsigned int counter;
+    const char *port = getenv("OPENSSH_SERVER_PORT");
+    int port_number = 4711;
 
 #ifdef _WIN32
     WSADATA wsadata;
@@ -66,6 +67,16 @@ int main(int argc, char *argv[])
 
     (void)argc;
     (void)argv;
+
+    if(port) {
+        char *end;
+        long value = strtol(port, &end, 10);
+        if(*end || value < 1 || value > 65535) {
+            fprintf(stderr, "Invalid OPENSSH_SERVER_PORT\n");
+            return 1;
+        }
+        port_number = (int)value;
+    }
 
 #ifdef _WIN32
 #define LIBSSH2_FALLBACK_USER_ENV "USERNAME"
