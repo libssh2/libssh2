@@ -42,6 +42,14 @@ fi
 
 # Init and start sshd
 
+# Keep the server, readiness probe and test clients on the same port.
+export OPENSSH_SERVER_PORT="${OPENSSH_SERVER_PORT:-4711}"
+if [[ ! "${OPENSSH_SERVER_PORT}" =~ ^[1-9][0-9]{0,4}$ ]] ||
+   (( OPENSSH_SERVER_PORT > 65535 )); then
+  echo "# invalid OPENSSH_SERVER_PORT: ${OPENSSH_SERVER_PORT}" >&2
+  exit 1
+fi
+
 d="$(cd "${d}" || exit; pwd)"  # sshd needs absolute paths
 
 SSHD="$(command -v "${SSHD:-sshd}" || true)"
@@ -61,12 +69,14 @@ cakeys="${d}/openssh_server/ca_user_keys.pub"
 
 logfsrv="$(mktemp)"; readonly logfsrv
 logfcli="$(mktemp)"; readonly logfcli
+pidfile="$(mktemp)"; readonly pidfile
 
 echo "# sshd log: '${logfsrv}'"
 
 SSHD_FLAGS="${SSHD_FLAGS:-}"
 if [ -n "${DEBUG:-}" ]; then
-  SSHD_FLAGS+=' -d -d'
+  # Keep the listener alive across connections and allow it to write its pid file.
+  SSHD_FLAGS+=" -e -o LogLevel=DEBUG2"
 else
   SSHD_FLAGS+=" -E ${logfsrv}"
 fi
@@ -78,13 +88,14 @@ chmod go-rwx \
 # shellcheck disable=SC2086
 "${SSHD}" \
   -f "${SSHD_FIXTURE_CONFIG:-${d}/openssh_server/sshd_config}" \
-  -o 'Port 4711' \
+  -o "Port ${OPENSSH_SERVER_PORT}" \
+  -o 'ListenAddress 127.0.0.1' \
   -o 'StrictModes no' \
   -h "${d}/openssh_server/ssh_host_rsa_key" \
   -h "${d}/openssh_server/ssh_host_ecdsa_key" \
   -h "${d}/openssh_server/ssh_host_ed25519_key" \
   -h "${d}/openssh_server/ssh_host_mldsa44-ed25519_key" \
-  -o 'PidFile sshd.pid' \
+  -o "PidFile \"${pidfile}\"" \
   -o "AuthorizedKeysFile ${PUBKEY} ${d}/openssh_server/authorized_keys" \
   -o "TrustedUserCAKeys ${cakeys}" \
   -o "HostCertificate ${d}/openssh_server/ssh_host_rsa_key-cert.pub" \
@@ -97,9 +108,33 @@ chmod go-rwx \
   ${SSHD_FLAGS} &
 sshdpid=$!
 
-trap 'kill "${sshdpid}"; echo "# signal killing sshd"; exit 1;' EXIT HUP INT TERM
+cleanup() {
+  kill "${sshdpid}" 2>/dev/null || :
+  wait "${sshdpid}" 2>/dev/null || :
+  rm -f -- "${pidfile}"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
 
 : "started sshd (${sshdpid})"
+
+# sshd writes its pid file after binding the listening socket. Wait for
+# this instance before sending even the readiness probe to the port.
+for ((attempt = 0; attempt < 50; attempt++)); do
+  if ! kill -0 "${sshdpid}" 2>/dev/null; then
+    echo "Bail out! sshd failed to start on port ${OPENSSH_SERVER_PORT}"
+    sed 's/^/#  /' < "${logfsrv}"
+    exit 1
+  fi
+  if [ -s "${pidfile}" ]; then
+    break
+  fi
+  sleep 0.1
+done
+if [ ! -s "${pidfile}" ]; then
+  echo "Bail out! timed out waiting for sshd on port ${OPENSSH_SERVER_PORT}"
+  exit 1
+fi
 
 SSH="$(command -v "${SSH:-ssh}" || true)"
 if [ -n "${SSH}" ]; then
@@ -125,22 +160,25 @@ if [ -n "${SSH}" ]; then
       -o 'UserKnownHostsFile /dev/null' \
       -o 'ConnectTimeout 3' \
       -i "${PRIVKEY}" \
-      -p 4711 ${SSH_FLAGS:-} localhost exit 2>>"${logfcli}"; do
+      -p "${OPENSSH_SERVER_PORT}" ${SSH_FLAGS:-} 127.0.0.1 exit 2>>"${logfcli}"; do
     ((count++))
-    if [[ "${count}" -gt 8 ]]; then
-      echo '# giving up waiting for sshd. Tests are expected to fail.'
+    if ! kill -0 "${sshdpid}" 2>/dev/null || [[ "${count}" -gt 8 ]]; then
+      echo "# sshd did not become ready on 127.0.0.1:${OPENSSH_SERVER_PORT}"
       echo '# sshd log:'
       sed 's/^/#  /' < "${logfsrv}"
       echo '# ssh test connect log:'
       sed 's/^/#  /' < "${logfcli}"
-      break
+      exit 1
     fi
     echo '# waiting for sshd...'
     sleep 1
   done
-else
-  echo '# giving time for sshd to launch...'
-  sleep 5
+fi
+
+# Check again in case the listener exited during the probe.
+if ! kill -0 "${sshdpid}" 2>/dev/null; then
+  echo "# test sshd exited before the tests on port ${OPENSSH_SERVER_PORT}" >&2
+  exit 1
 fi
 
 # Run tests
@@ -166,12 +204,6 @@ for test in ${tests}; do
   echo "${res} ${count} - sshd-$(basename "${test}")"
   ((count++))
 done
-
-# Stop sshd
-
-: "killing sshd (${sshdpid})"
-kill "${sshdpid}" > /dev/null 2>&1
-trap '' EXIT HUP INT TERM
 
 [ "${via_args}" = '1' ] && [ "${total}" != '1' ] && ec="${anyerror}"
 
