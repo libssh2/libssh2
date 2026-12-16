@@ -8,69 +8,35 @@
 #include "libssh2_setup.h"
 #include "libssh2.h"
 
-#ifndef _WIN32
-#include <sys/socket.h>
-#endif
-#ifdef HAVE_UNISTD_H
-#include <unistd.h>
-#endif
-#ifdef HAVE_NETINET_IN_H
-#include <netinet/in.h>
-#endif
-#ifdef HAVE_ARPA_INET_H
-#include <arpa/inet.h>
-#endif
+#include "openssh_fixture.h"
 
 #include <stdio.h>
 #include <stdlib.h>  /* for getenv() */
 
-static const char *hostname = "127.0.0.1";
 static const char *pubkey = "keys/id_rsa_pem.pub";
 static const char *privkey = "keys/id_rsa_pem";
 static const char *username = "username";
 static const char *password = "password";
 
-static void portable_sleep(unsigned int seconds)
-{
-#ifdef _WIN32
-    Sleep(seconds * 1000);
-#else
-    sleep(seconds);
-#endif
-}
-
 int main(int argc, char *argv[])
 {
-    uint32_t hostaddr;
     libssh2_socket_t sock;
     int i, auth_pw = 0;
-    int connected = 0;
-    struct sockaddr_in sin;
     const char *fingerprint;
     char *userauthlist;
     int rc;
     LIBSSH2_SESSION *session = NULL;
     LIBSSH2_CHANNEL *channel = NULL;
-    unsigned int counter;
-    const char *port = getenv("OPENSSH_SERVER_PORT");
-    int port_number = 4711;
+    const char *host = getenv("OPENSSH_SERVER_HOST");
 
 #ifdef _WIN32
     WSADATA wsadata;
 #endif
 
-    if(port && *port) {
-        const char *p = port;
-        unsigned long value = 0;
-        while(*p >= '0' && *p <= '9' && value <= 65535) {
-            value = value * 10 + (unsigned long)(*p - '0');
-            p++;
-        }
-        if(*port == '0' || *p || value > 65535) {
-            fprintf(stderr, "Invalid OPENSSH_SERVER_PORT\n");
-            return 1;
-        }
-        port_number = (int)value;
+    /* This test uses local keys and must only connect to loopback. */
+    if(host && strcmp(host, "127.0.0.1")) {
+        fprintf(stderr, "Expected OPENSSH_SERVER_HOST=127.0.0.1\n");
+        return 1;
     }
 
 #ifdef _WIN32
@@ -101,12 +67,6 @@ int main(int argc, char *argv[])
     if(getenv("PUBKEY"))
         pubkey = getenv("PUBKEY");
 
-    hostaddr = inet_addr(hostname);
-    if(hostaddr == (uint32_t)(-1)) {
-        fprintf(stderr, "Failed to convert %s host address\n", hostname);
-        return 1;
-    }
-
     rc = libssh2_init(0);
     if(rc) {
         fprintf(stderr, "libssh2 initialization failed (%d)\n", rc);
@@ -115,33 +75,9 @@ int main(int argc, char *argv[])
 
     rc = 1;
 
-    sock = socket(AF_INET, SOCK_STREAM, 0);
-    if(sock == LIBSSH2_INVALID_SOCKET) {
-        fprintf(stderr, "failed to create socket.\n");
+    sock = open_socket_to_openssh_server();
+    if(sock == LIBSSH2_INVALID_SOCKET)
         goto shutdown;
-    }
-
-    sin.sin_family = AF_INET;
-    sin.sin_port = htons((unsigned short)port_number);
-    sin.sin_addr.s_addr = hostaddr;
-
-    for(counter = 0; counter < 3; ++counter) {
-        if(connect(sock, (struct sockaddr *)(&sin),
-                   sizeof(struct sockaddr_in))) {
-            fprintf(stderr,
-                    "Connection to %s:%d attempt #%u failed: retrying...\n",
-                    hostname, port_number, counter);
-            portable_sleep(1 + 2 * counter);
-        }
-        else {
-            connected = 1;
-            break;
-        }
-    }
-    if(!connected) {
-        fprintf(stderr, "Failed to connect to %s:%d\n", hostname, port_number);
-        goto shutdown;
-    }
 
     /* Create a session instance and start it up. This trades welcome
      * banners, exchange keys, and setup crypto, compression, and MAC layers
@@ -253,10 +189,7 @@ shutdown:
         libssh2_session_free(session);
     }
 
-    if(sock != LIBSSH2_INVALID_SOCKET) {
-        shutdown(sock, 2 /* SHUT_RDWR */);
-        LIBSSH2_SOCKET_CLOSE(sock);
-    }
+    close_socket_to_openssh_server(sock);
 
     fprintf(stderr, "all done\n");
 

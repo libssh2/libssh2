@@ -44,7 +44,7 @@
 #endif
 
 #include <stdio.h>
-#include <stdlib.h>  /* for atoi() */
+#include <stdlib.h>  /* for getenv() */
 #include <stdarg.h>
 #include <ctype.h>
 
@@ -189,13 +189,30 @@ static int build_openssh_server_container_image(void)
 
 static const char *openssh_server_port(void)
 {
-    return getenv("OPENSSH_SERVER_PORT");
+    const char *port = getenv("OPENSSH_SERVER_PORT");
+    return port && *port ? port : NULL;
+}
+
+static unsigned short parse_port(const char *port)
+{
+    const char *p;
+    unsigned long value = 0;
+
+    for(p = port; *p >= '0' && *p <= '9' && value <= 65535; p++)
+        value = value * 10 + (unsigned long)(*p - '0');
+    if(!value || *port == '0' || *p || value > 65535) {
+        fprintf(stderr, "Invalid OPENSSH_SERVER_PORT\n");
+        return 0;
+    }
+    return (unsigned short)value;
 }
 
 static int start_openssh_server(char **container_id_out)
 {
     if(container_cmd) {
         const char *container_host_port = openssh_server_port();
+        if(container_host_port && !parse_port(container_host_port))
+            return 1;
         if(strstr(container_cmd, "container") && !container_host_port) {
             fprintf(stderr, "OPENSSH_SERVER_PORT must be set\n");
             return 1;
@@ -353,6 +370,7 @@ static libssh2_socket_t open_socket_to_container(char *container_id)
 {
     char *ip_address = NULL;
     char *port_string = NULL;
+    unsigned short port;
     uint32_t hostaddr;
     libssh2_socket_t sock;
     struct sockaddr_in sin;
@@ -376,15 +394,10 @@ static libssh2_socket_t open_socket_to_container(char *container_id)
         }
     }
     else {
-        const char *env;
-        env = getenv("OPENSSH_SERVER_HOST");
-        if(!env)
-            env = "127.0.0.1";
-        ip_address = libssh2_strdup(env);
+        const char *env = getenv("OPENSSH_SERVER_HOST");
+        ip_address = libssh2_strdup(env ? env : "127.0.0.1");
         env = openssh_server_port();
-        if(!env)
-            env = "4711";
-        port_string = libssh2_strdup(env);
+        port_string = libssh2_strdup(env ? env : "4711");
     }
 
     /* 0.0.0.0 is returned by Docker for Windows, because the container
@@ -394,6 +407,12 @@ static libssh2_socket_t open_socket_to_container(char *container_id)
         free(ip_address);
         ip_address = libssh2_strdup("127.0.0.1");
     }
+
+    if(!ip_address || !port_string)
+        goto cleanup;
+    port = parse_port(port_string);
+    if(!port)
+        goto cleanup;
 
     hostaddr = inet_addr(ip_address);
     if(hostaddr == (uint32_t)(-1)) {
@@ -409,7 +428,7 @@ static libssh2_socket_t open_socket_to_container(char *container_id)
     }
 
     sin.sin_family = AF_INET;
-    sin.sin_port = htons((unsigned short)atoi(port_string));
+    sin.sin_port = htons(port);
     sin.sin_addr.s_addr = hostaddr;
 
     for(counter = 0; counter < 3; ++counter) {
