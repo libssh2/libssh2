@@ -57,7 +57,23 @@ int main(int argc, char *argv[])
 
 #ifdef _WIN32
     WSADATA wsadata;
+#endif
 
+    if(port && *port) {
+        const char *p = port;
+        unsigned long value = 0;
+        while(*p >= '0' && *p <= '9' && value <= 65535) {
+            value = value * 10 + (unsigned long)(*p - '0');
+            p++;
+        }
+        if(*port == '0' || *p || value > 65535) {
+            fprintf(stderr, "Invalid OPENSSH_SERVER_PORT\n");
+            return 1;
+        }
+        port_number = (int)value;
+    }
+
+#ifdef _WIN32
     rc = WSAStartup(MAKEWORD(2, 0), &wsadata);
     if(rc) {
         fprintf(stderr, "WSAStartup failed with error: %d\n", rc);
@@ -67,16 +83,6 @@ int main(int argc, char *argv[])
 
     (void)argc;
     (void)argv;
-
-    if(port) {
-        char *end;
-        long value = strtol(port, &end, 10);
-        if(*end || value < 1 || value > 65535) {
-            fprintf(stderr, "Invalid OPENSSH_SERVER_PORT\n");
-            return 1;
-        }
-        port_number = (int)value;
-    }
 
 #ifdef _WIN32
 #define LIBSSH2_FALLBACK_USER_ENV "USERNAME"
