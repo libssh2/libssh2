@@ -116,25 +116,24 @@ trap '
 ' EXIT
 trap 'exit 1' HUP INT TERM
 
-: "started sshd (${sshdpid})"
+bail_out() {
+  echo "Bail out! sshd $1 on 127.0.0.1:${OPENSSH_SERVER_PORT}"
+  sed 's/^/# sshd: /' < "${logfsrv}"
+  sed 's/^/# ssh: /' < "${logfcli}"
+  exit 1
+}
 
-# sshd writes its pid file after binding the listening socket. Wait for
-# this instance before sending even the readiness probe to the port.
-for ((attempt = 0; attempt < 50; attempt++)); do
-  if ! kill -0 "${sshdpid}" 2>/dev/null; then
-    echo "Bail out! sshd failed to start on port ${OPENSSH_SERVER_PORT}"
-    sed 's/^/#  /' < "${logfsrv}"
-    exit 1
-  fi
-  if [ -s "${pidfile}" ]; then
-    break
-  fi
+check_sshd() {
+  kill -0 "${sshdpid}" 2>/dev/null || bail_out 'exited'
+}
+
+# sshd writes its PID after binding. Check it before any connection.
+for ((attempt = 0; ; attempt++)); do
+  check_sshd
+  [[ -s "${pidfile}" && $(<"${pidfile}") = "${sshdpid}" ]] && break
+  (( attempt < 50 )) || bail_out 'timed out waiting for PID'
   sleep 0.1
 done
-if [ ! -s "${pidfile}" ]; then
-  echo "Bail out! timed out waiting for sshd on port ${OPENSSH_SERVER_PORT}"
-  exit 1
-fi
 
 SSH="$(command -v "${SSH:-ssh}" || true)"
 if [ -n "${SSH}" ]; then
@@ -151,9 +150,10 @@ if [ -n "${SSH}" ]; then
       icacls "${PRIVKEY}" /inheritance:r
     fi
   fi
-  count=1
-  # shellcheck disable=SC2086
-  while ! "${SSH:-ssh}" -q -a -k \
+  for ((attempt = 1; ; attempt++)); do
+    check_sshd
+    # shellcheck disable=SC2086
+    "${SSH}" -q -a -k \
       -F /dev/null \
       -o 'BatchMode yes' \
       -o 'IdentitiesOnly yes' \
@@ -162,25 +162,11 @@ if [ -n "${SSH}" ]; then
       -o 'ConnectTimeout 3' \
       -i "${PRIVKEY}" \
       -p "${OPENSSH_SERVER_PORT}" ${SSH_FLAGS:-} \
-      127.0.0.1 exit 2>>"${logfcli}"; do
-    ((count++))
-    if ! kill -0 "${sshdpid}" 2>/dev/null || [[ "${count}" -gt 8 ]]; then
-      echo "# sshd did not become ready on 127.0.0.1:${OPENSSH_SERVER_PORT}"
-      echo '# sshd log:'
-      sed 's/^/#  /' < "${logfsrv}"
-      echo '# ssh test connect log:'
-      sed 's/^/#  /' < "${logfcli}"
-      exit 1
-    fi
+      127.0.0.1 exit 2>>"${logfcli}" && break
+    (( attempt < 8 )) || bail_out 'did not become ready'
     echo '# waiting for sshd...'
     sleep 1
   done
-fi
-
-# Check again in case the listener exited during the probe.
-if ! kill -0 "${sshdpid}" 2>/dev/null; then
-  echo "# test sshd exited before the tests on port ${OPENSSH_SERVER_PORT}" >&2
-  exit 1
 fi
 
 # Run tests
@@ -195,6 +181,7 @@ echo "${count}..${total}"
 export FIXTURE_CONTAINER_CMD=''
 
 for test in ${tests}; do
+  check_sshd
   if ${LIBSSH2_TEST_EXE_RUNNER:-} "${test}"; then
     res='ok'
   else
