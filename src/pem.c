@@ -177,6 +177,8 @@ int ssh2_pem_parse(LIBSSH2_SESSION *session,
             goto out;
         blob = filedata;
         blob_len = filedata_len;
+        /* reading the file worked, parsing it has yet to */
+        ret = -1;
     }
 
     do {
