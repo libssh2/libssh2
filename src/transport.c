@@ -352,22 +352,28 @@ static int transport_fullpacket(LIBSSH2_SESSION *session,
     }
 
     if(session->fullpacket_state == ssh2_NB_state_created) {
-        rc = ssh2_packet_add(session, p->payload,
+        unsigned char *payload = p->payload;
+        rc = ssh2_packet_add(session, payload,
                              session->fullpacket_payload_len,
                              session->fullpacket_macstate, seq);
         if(rc == LIBSSH2_ERROR_EAGAIN) {
             /* ssh2_packet_add() queues the packet into session->packets before
              * attempting follow-up work like key re-exchange. If EAGAIN occurs
              * during that work, packAdd_state is reset to idle and the data is
-             * already owned by the packet queue. Clear p->payload to prevent
-             * double-free in session cleanup. */
-            if(session->packAdd_state == ssh2_NB_state_idle)
+             * already owned by the packet queue. Clear p->payload only if it
+             * still points to the packet we passed in, so that the payload of
+             * a partial packet allocated by an inner ssh2_transport_read()
+             * is kept. */
+            if(session->packAdd_state == ssh2_NB_state_idle &&
+               p->payload == payload)
                 p->payload = NULL;
             return rc;
         }
         /* ssh2_packet_add() takes ownership of the payload on all non-EAGAIN
-         * paths, so clear the pointer */
-        p->payload = NULL;
+         * paths, so clear the pointer only if it still refers to the same
+         * buffer */
+        if(p->payload == payload)
+            p->payload = NULL;
         if(rc) {
             session->fullpacket_state = ssh2_NB_state_idle;
             return rc;
@@ -910,7 +916,8 @@ ssh2_transport_read_point1:
                 return rc;
             }
 
-            p->total_num = 0; /* no packet buffer available */
+            if(!p->payload)
+                p->total_num = 0; /* no packet buffer available */
 
             return rc;
         }
