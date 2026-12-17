@@ -394,10 +394,15 @@ static libssh2_socket_t open_socket_to_container(char *container_id)
         }
     }
     else {
-        const char *env = getenv("OPENSSH_SERVER_HOST");
-        ip_address = libssh2_strdup(env ? env : "127.0.0.1");
+        const char *env;
+        env = getenv("OPENSSH_SERVER_HOST");
+        if(!env)
+            env = "127.0.0.1";
+        ip_address = libssh2_strdup(env);
         env = openssh_server_port();
-        port_string = libssh2_strdup(env ? env : "4711");
+        if(!env)
+            env = "4711";
+        port_string = libssh2_strdup(env);
     }
 
     /* 0.0.0.0 is returned by Docker for Windows, because the container
