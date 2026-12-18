@@ -730,6 +730,66 @@ int ssh2_pub_privkey(LIBSSH2_SESSION *session, char **method,
                      const char *privkeyblob, size_t privkeyblob_len,
                      const char *passphrase)
 {
+#if LIBSSH2_RSA
+    static const char method_name[] = "ssh-rsa";
+    struct string_buf *decrypted = NULL;
+    unsigned char *n, *e, *key, *p;
+    size_t nlen, elen, key_len;
+    char *method_buf;
+    int rc;
+
+    /* only the OpenSSH format, as it carries the public key */
+    rc = ssh2_openssh_pem_parse(session, privkeyfile,
+                                privkeyblob, privkeyblob_len,
+                                passphrase, &decrypted);
+    if(rc == LIBSSH2_ERROR_PROTO)
+        goto unsupported;
+    if(rc)
+        return rc;
+
+    /* "ssh-rsa", n, e, then the private part */
+    if(ssh2_match_string(decrypted, method_name) ||
+       ssh2_get_bignum_bytes(decrypted, &n, &nlen) ||
+       ssh2_get_bignum_bytes(decrypted, &e, &elen)) {
+        ssh2_string_buf_free(session, decrypted);
+        goto unsupported;
+    }
+
+    /* "ssh-rsa" + e + n, each mpint may take a leading zero */
+    key_len = 4 + sizeof(method_name) - 1 + 4 + elen + 1 + 4 + nlen + 1;
+    key = SSH2_ALLOC(session, key_len);
+    method_buf = SSH2_ALLOC(session, sizeof(method_name));
+    if(!key || !method_buf) {
+        if(key)
+            SSH2_FREE(session, key);
+        if(method_buf)
+            SSH2_FREE(session, method_buf);
+        rc = ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                      "Unable to allocate memory for public key data");
+        goto out;
+    }
+
+    p = key;
+    ssh2_store_str(&p, method_name, sizeof(method_name) - 1);
+    ssh2_store_bignum_bytes(&p, e, elen);
+    ssh2_store_bignum_bytes(&p, n, nlen);
+    memcpy(method_buf, method_name, sizeof(method_name));
+
+    *method = method_buf;
+    *pubkeydata = key;
+    if(pubkeydata_len)
+        *pubkeydata_len = (size_t)(p - key);
+
+out:
+    ssh2_string_buf_free(session, decrypted);
+    return rc;
+
+unsupported:
+    /* a PEM key, or a key type this backend cannot use */
+    return ssh2_err(session, LIBSSH2_ERROR_FILE,
+                    "Unable to extract public key from private key: "
+                    "Unsupported private key format");
+#else
     (void)method;
     (void)pubkeydata;
     (void)pubkeydata_len;
@@ -741,6 +801,7 @@ int ssh2_pub_privkey(LIBSSH2_SESSION *session, char **method,
     return ssh2_err(session, LIBSSH2_ERROR_METHOD_NOT_SUPPORTED,
                     "Unable to extract public key from private key: "
                     "Method unimplemented in libgcrypt backend");
+#endif
 }
 
 void ssh2_dh_init(ssh2_dh_ctx *dhctx)
