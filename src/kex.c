@@ -1900,6 +1900,7 @@ static int kex_mlkem_nistp(LIBSSH2_SESSION *session,
         /* parse INIT reply data */
         unsigned char *server_public_key;
         size_t shared_secret_len;
+        size_t ecdh_len, bn_len;
         size_t server_public_key_len;
         struct string_buf buf;
 
@@ -1955,8 +1956,18 @@ static int kex_mlkem_nistp(LIBSSH2_SESSION *session,
             goto clean_exit;
         }
 
-        shared_secret_len = SSH2_MLKEM_SHARED_SECRET_LEN +
-                            ssh2_bn_bytes(exchange_state->k);
+        /* draft-ietf-sshm-mlkem-hybrid-kex 2.4: the ECDH secret is a
+           fixed-size big-endian byte array (32 bytes for P-256, 48 for
+           P-384), not an integer. ssh2_bn_to_bin() drops leading zero
+           bytes, so left-pad to the field size. */
+        ecdh_len = (curve == SSH2_EC_CURVE_NISTP256) ? 32 : 48;
+        bn_len = ssh2_bn_bytes(exchange_state->k);
+        if(bn_len == 0 || bn_len > ecdh_len) {
+            ret = ssh2_err(session, LIBSSH2_ERROR_OUT_OF_BOUNDARY,
+                           "Invalid ECDH shared secret length");
+            goto clean_exit;
+        }
+        shared_secret_len = SSH2_MLKEM_SHARED_SECRET_LEN + ecdh_len;
         shared_secret = SSH2_ALLOC(session, shared_secret_len);
         if(!shared_secret) {
             ret = ssh2_err(session, LIBSSH2_ERROR_ALLOC,
@@ -1975,8 +1986,10 @@ static int kex_mlkem_nistp(LIBSSH2_SESSION *session,
             goto clean_exit;
         }
 
+        memset(shared_secret + SSH2_MLKEM_SHARED_SECRET_LEN, 0, ecdh_len);
         if(ssh2_bn_to_bin(exchange_state->k,
-                          shared_secret + SSH2_MLKEM_SHARED_SECRET_LEN)) {
+                          shared_secret + SSH2_MLKEM_SHARED_SECRET_LEN +
+                          ecdh_len - bn_len)) {
             ssh2_explicit_zero(shared_secret, shared_secret_len);
             ret = ssh2_err(session, LIBSSH2_ERROR_OUT_OF_BOUNDARY,
                            "Cannot write shared secret");
