@@ -1956,10 +1956,10 @@ static int kex_mlkem_nistp(LIBSSH2_SESSION *session,
             goto clean_exit;
         }
 
-        /* draft-ietf-sshm-mlkem-hybrid-kex 2.4: the ECDH secret is a
-           fixed-size big-endian byte array (32 bytes for P-256, 48 for
-           P-384), not an integer. ssh2_bn_to_bin() drops leading zero
-           bytes, so left-pad to the field size. */
+        /* The ECDH secret is a fixed-width byte array
+           (32 bytes for P-256, 48 for P-384), but ssh2_bn_to_bin()
+           omits leading zero bytes. Zero fill the field and write
+           the value right-aligned. */
         ecdh_len = (curve == SSH2_EC_CURVE_NISTP256) ? 32 : 48;
         bn_len = ssh2_bn_bytes(exchange_state->k);
         if(bn_len == 0 || bn_len > ecdh_len) {
@@ -2580,11 +2580,9 @@ static int kex_mlkem768x25519_sha256(
             goto clean_exit;
         }
 
-        /* The x25519 shared secret is a fixed-width 32-byte string, but
-           ssh2_bn_to_bin() omits leading zero bytes. Zero-fill the field and
-           write the value right-aligned; otherwise a secret with a leading
-           zero byte is left-shifted and the tail of shared_secret is hashed
-           uninitialized. */
+         /* The x25519 shared secret is a fixed-width 32-byte array, but
+           ssh2_bn_to_bin() omits leading zero bytes. Zero fill the field and
+           write the value right-aligned. */
         x25519_len = ssh2_bn_bytes(exchange_state->k);
         if(x25519_len == 0 || x25519_len > SSH2_ED25519_KEY_LEN) {
             ssh2_explicit_zero(shared_secret, sizeof(shared_secret));
