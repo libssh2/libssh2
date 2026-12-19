@@ -31,7 +31,8 @@ reference to the security nature of the commit if done prior to the public
 announcement.
 
 - The person discovering the issue, the reporter, reports the vulnerability
-  privately via <https://github.com/libssh2/libssh2/security>.
+  privately via <https://github.com/libssh2/libssh2/security>, or PVR for
+  short.
 
 - Messages that do not relate to the reporting or managing of an undisclosed
   security vulnerability in libssh2 are ignored and no further action is
@@ -84,6 +85,24 @@ announcement.
 
 - The security webpage on the web site should get the new vulnerability
   mentioned.
+
+# Low/Medium severity issues are public
+
+For all reported vulnerabilities with severity LOW or MEDIUM, the reporter is
+asked to instead submit it publicly in the
+[libssh2 issue tracker](https://github.com/libssh2/libssh2/issues) on GitHub,
+or even better as a [pull-request](https://github.com/libssh2/libssh2/pulls).
+
+If in doubt of the severity, starting out on GitHub PVR is fine.
+
+Asking the reporter to instead submit the issue on GitHub does not necessarily
+imply that we accept it as a vulnerability, but we might. It might also be a
+plain bug. It should be treated as a "let's continue the conversation over
+there in the public" request.
+
+If a reported issue is deemed to be severity HIGH or CRITICAL, it should
+remain on GitHub PVR to be handled privately until a pending releases can be
+shipped that includes a fix for the problem.
 
 # Not security issues
 
