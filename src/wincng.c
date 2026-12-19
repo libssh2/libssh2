@@ -1364,7 +1364,7 @@ static int wcng_rsa_openssh_priv_to_pubkey(LIBSSH2_SESSION *session,
     int rc = 0;
     size_t nlen, elen, dlen, plen, qlen, coefflen, commentlen;
     unsigned char *n, *e, *d, *p, *q, *coeff, *comment;
-    const unsigned char* cn, * ce, * cp, * cq;
+    const unsigned char *cn, *ce, *cp, *cq;
     BCRYPT_RSAKEY_BLOB *rsakey = NULL;
     BCRYPT_KEY_HANDLE hKey = NULL;
     size_t keylen;
@@ -2483,28 +2483,6 @@ cleanup:
     return result;
 }
 
-static int wcng_ecdsa_curve_type_from_name(IN const char *name,
-                                           IN size_t name_len,
-                                           OUT ssh2_curve_type *out_curve)
-{
-    unsigned int curve;
-
-    /* Validate parameters */
-    if(!name || !out_curve)
-        return LIBSSH2_ERROR_INVAL;
-
-    for(curve = 0; curve < SSH2_ARRAYSIZE(wcng_ecdsa_algs); curve++) {
-        size_t want_len = strlen(wcng_ecdsa_algs[curve].name);
-        if(name_len == want_len &&
-           !memcmp(name, wcng_ecdsa_algs[curve].name, want_len)) {
-            *out_curve = (ssh2_curve_type)curve;
-            return LIBSSH2_ERROR_NONE;
-        }
-    }
-
-    return LIBSSH2_ERROR_INVAL;
-}
-
 /*
  * Verifies the ECDSA signature of a hashed message
  */
@@ -3332,7 +3310,7 @@ int ssh2_cipher_init(ssh2_cipher_ctx *ctx, SSH2_CIPHER_T(algo),
             pbCtr = pbIVCopy;
             dwCtrLength = dwBlockLength;
         }
-            else if(algo.useIV) {
+        else if(algo.useIV) {
             pbIV = pbIVCopy;
             dwIV = dwBlockLength;
         }
