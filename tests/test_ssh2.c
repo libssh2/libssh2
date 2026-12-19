@@ -25,7 +25,7 @@
 #include <stdlib.h>  /* for getenv() */
 
 static const char *hostname = "127.0.0.1";
-static const int port_number = 4711;
+static int port_number = 4711;
 static const char *pubkey = "keys/id_rsa_pem.pub";
 static const char *privkey = "keys/id_rsa_pem";
 static const char *username = "username";
@@ -83,6 +83,9 @@ int main(int argc, char *argv[])
 
     if(getenv("PUBKEY"))
         pubkey = getenv("PUBKEY");
+
+    if(getenv("OPENSSH_SERVER_PORT"))
+        port_number = atoi(getenv("OPENSSH_SERVER_PORT"));
 
     hostaddr = inet_addr(hostname);
     if(hostaddr == (uint32_t)(-1)) {
