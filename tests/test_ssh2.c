@@ -22,10 +22,10 @@
 #endif
 
 #include <stdio.h>
-#include <stdlib.h>  /* for getenv() */
+#include <stdlib.h>  /* for atoi(), getenv() */
 
 static const char *hostname = "127.0.0.1";
-static const int port_number = 4711;
+static int port_number = 4711;
 static const char *pubkey = "keys/id_rsa_pem.pub";
 static const char *privkey = "keys/id_rsa_pem";
 static const char *username = "username";
@@ -42,6 +42,7 @@ static void portable_sleep(unsigned int seconds)
 
 int main(int argc, char *argv[])
 {
+    const char *env;
     uint32_t hostaddr;
     libssh2_socket_t sock;
     int i, auth_pw = 0;
@@ -83,6 +84,10 @@ int main(int argc, char *argv[])
 
     if(getenv("PUBKEY"))
         pubkey = getenv("PUBKEY");
+
+    env = getenv("OPENSSH_SERVER_PORT");
+    if(env)
+        port_number = atoi(env);
 
     hostaddr = inet_addr(hostname);
     if(hostaddr == (uint32_t)(-1)) {
