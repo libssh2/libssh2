@@ -22,7 +22,7 @@
 #endif
 
 #include <stdio.h>
-#include <stdlib.h>  /* for getenv() */
+#include <stdlib.h>  /* for atoi(), getenv() */
 
 static const char *hostname = "127.0.0.1";
 static int port_number = 4711;
