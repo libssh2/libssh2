@@ -42,7 +42,7 @@ static void portable_sleep(unsigned int seconds)
 
 int main(int argc, char *argv[])
 {
-    const char *port;
+    const char *env;
     uint32_t hostaddr;
     libssh2_socket_t sock;
     int i, auth_pw = 0;
@@ -85,9 +85,9 @@ int main(int argc, char *argv[])
     if(getenv("PUBKEY"))
         pubkey = getenv("PUBKEY");
 
-    port = getenv("OPENSSH_SERVER_PORT");
-    if(port)
-        port_number = atoi(port);
+    env = getenv("OPENSSH_SERVER_PORT");
+    if(env)
+        port_number = atoi(env);
 
     hostaddr = inet_addr(hostname);
     if(hostaddr == (uint32_t)(-1)) {
