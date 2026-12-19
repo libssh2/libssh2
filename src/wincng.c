@@ -262,9 +262,9 @@ static int wcng_bn_mod_exp(ssh2_bn *r, const ssh2_bn *a, const ssh2_bn *p,
                 }
                 else
                     ret = (NTSTATUS)STATUS_NO_MEMORY;
-                }
-                else
-                    ret = (NTSTATUS)STATUS_NO_MEMORY;
+            }
+            else
+                ret = (NTSTATUS)STATUS_NO_MEMORY;
         }
 
         BCryptDestroyKey(hKey);
@@ -1115,7 +1115,7 @@ static size_t wcng_bn_size(const unsigned char *bignum, size_t length)
 #endif /* LIBSSH2_RSA || LIBSSH2_DSA */
 
 #if LIBSSH2_ECDSA || LIBSSH2_RSA
-static void wcng_strip_leading_zeros(unsigned char **buf, size_t *len)
+static void wcng_strip_leading_zeros(const unsigned char **buf, size_t *len)
 {
     while(*len > 0 && (*buf)[0] == 0x00) {
         (*buf)++;
@@ -1212,7 +1212,7 @@ int ssh2_rsa_new(ssh2_rsa_ctx **rsa, LIBSSH2_SESSION *session,
         else
             memcpy((unsigned char *)rsakey + offset,
                     e2data + e2len - p2len, p2len);
-            offset += p2len;
+        offset += p2len;
 
         if(coefflen < p1len)
             memcpy((unsigned char *)rsakey + offset + p1len - coefflen,
@@ -3541,15 +3541,15 @@ int ssh2_dh_key_pair(ssh2_dh_ctx *dhctx, ssh2_bn *pub, const ssh2_bn *g,
 
         status = BCryptSetProperty(dhctx->dh_handle, BCRYPT_DH_PARAMETERS,
                                    (PUCHAR)dh_params, dh_params_len, 0);
-      if(hasAlgDHwithKDF == -1)
-        /* We know that the raw KDF is not supported, so discard this. */
-        free(dh_params);
-      else
-        /* Pass ownership to dhctx; these parameters are freed when
-            * the context is destroyed. We need to keep the parameters more
-            * easily available so that we have access to the `g` value when
-            * ssh2_dh_secret() is called later. */
-        dhctx->dh_params = dh_params;
+        if(hasAlgDHwithKDF == -1)
+            /* We know that the raw KDF is not supported, so discard this. */
+            free(dh_params);
+        else
+            /* Pass ownership to dhctx; these parameters are freed when
+             * the context is destroyed. We need to keep the parameters more
+             * easily available so that we have access to the `g` value when
+             * ssh2_dh_secret() is called later. */
+            dhctx->dh_params = dh_params;
 
         dh_params = NULL;
 
