@@ -66,7 +66,8 @@ echo "# sshd log: '${logfsrv}'"
 
 SSHD_FLAGS="${SSHD_FLAGS:-}"
 if [ -n "${DEBUG:-}" ]; then
-  SSHD_FLAGS+=' -d -d'
+  # Keep PID file creation and allow both the SSH probe and test clients.
+  SSHD_FLAGS="${SSHD_FLAGS} -e -o LogLevel=DEBUG2"
 else
   SSHD_FLAGS+=" -E ${logfsrv}"
 fi
