@@ -68,8 +68,8 @@ static char *userauth_list(LIBSSH2_SESSION *session, const char *username,
     };
     /* packet_type(1) + username_len(4) + service_len(4) +
        service(14)"ssh-connection" + method_len(4) = 27 */
-    unsigned long methods_len;
-    unsigned int banner_len;
+    size_t methods_len;
+    size_t banner_len;
     unsigned char *s;
     int rc;
 
@@ -131,6 +131,9 @@ static char *userauth_list(LIBSSH2_SESSION *session, const char *username,
     }
 
     if(session->userauth_list_state == ssh2_NB_state_sent) {
+        struct string_buf buf;
+        unsigned char *methods = NULL;
+
         rc = ssh2_packet_requirev(session, reply_codes,
                                   &session->userauth_list_data,
                                   &session->userauth_list_data_len, 0,
@@ -148,14 +151,18 @@ static char *userauth_list(LIBSSH2_SESSION *session, const char *username,
         }
 
         if(session->userauth_list_data[0] == SSH_MSG_USERAUTH_BANNER) {
+            unsigned char *banner = NULL;
+
             if(session->userauth_list_data_len < 5) {
                 SSH2_SAFEFREE(session, session->userauth_list_data);
                 ssh2_err(session, LIBSSH2_ERROR_PROTO,
                          "Unexpected packet size");
                 return NULL;
             }
-            banner_len = ssh2_ntohu32(session->userauth_list_data + 1);
-            if(banner_len > session->userauth_list_data_len - 5) {
+            ssh2_string_buf_init(&buf, session->userauth_list_data,
+                                 session->userauth_list_data_len);
+            if(ssh2_skip_bytes(&buf, 1) ||
+               ssh2_get_string(&buf, &banner, &banner_len)) {
                 SSH2_SAFEFREE(session, session->userauth_list_data);
                 ssh2_err(session, LIBSSH2_ERROR_OUT_OF_BOUNDARY,
                          "Unexpected userauth banner size");
@@ -172,8 +179,8 @@ static char *userauth_list(LIBSSH2_SESSION *session, const char *username,
                          "Unable to allocate memory for userauth banner");
                 return NULL;
             }
-            memcpy(session->userauth_banner, session->userauth_list_data + 5,
-                   banner_len);
+            if(banner_len)
+                memcpy(session->userauth_banner, banner, banner_len);
             session->userauth_banner[banner_len] = '\0';
             ssh2_deb((session, LIBSSH2_TRACE_AUTH, "Banner: %s",
                       session->userauth_banner));
@@ -212,8 +219,11 @@ static char *userauth_list(LIBSSH2_SESSION *session, const char *username,
             return NULL;
         }
 
-        methods_len = ssh2_ntohu32(session->userauth_list_data + 1);
-        if(methods_len >= session->userauth_list_data_len - 5) {
+        ssh2_string_buf_init(&buf, session->userauth_list_data,
+                             session->userauth_list_data_len);
+        if(ssh2_skip_bytes(&buf, 1) ||
+           ssh2_get_string(&buf, &methods, &methods_len) ||
+           ssh2_skip_bytes(&buf, 1)) {
             SSH2_SAFEFREE(session, session->userauth_list_data);
             ssh2_err(session, LIBSSH2_ERROR_OUT_OF_BOUNDARY,
                      "Unexpected userauth list size");
@@ -221,8 +231,8 @@ static char *userauth_list(LIBSSH2_SESSION *session, const char *username,
         }
 
         /* Do note that the memory areas overlap! */
-        memmove(session->userauth_list_data, session->userauth_list_data + 5,
-                methods_len);
+        if(methods_len)
+            memmove(session->userauth_list_data, methods, methods_len);
         session->userauth_list_data[methods_len] = '\0';
         ssh2_deb((session, LIBSSH2_TRACE_AUTH, "Permitted auth methods: %s",
                   session->userauth_list_data));
@@ -1384,8 +1394,7 @@ retry_auth:
 
     if(session->userauth_pblc_state == ssh2_NB_state_idle) {
         /*
-         * The call to ssh2_ntohu32() later relies on pubkeydata having at
-         * least 4 valid bytes containing the length of the method name.
+         * pubkeydata must contain at least a 4-byte method name length.
          */
         if(pubkeydata_len < 4)
             return ssh2_err(session, LIBSSH2_ERROR_PUBLICKEY_UNVERIFIED,
@@ -1411,11 +1420,15 @@ retry_auth:
          * For other uses, we allocate and populate it here.
          */
         if(!session->userauth_pblc_method) {
-            method_len = ssh2_ntohu32(pubkeydata);
+            struct string_buf buf;
+            unsigned char *method_ptr = NULL;
 
-            if(method_len == 0 ||
-               method_len > MAX_INPUT_LEN ||
-               method_len > pubkeydata_len - 4)
+            ssh2_string_buf_init(&buf,
+                                 SSH2_UNCONST(pubkeydata),
+                                 pubkeydata_len);
+            if(ssh2_get_string(&buf, &method_ptr, &method_len) ||
+               method_len == 0 ||
+               method_len > MAX_INPUT_LEN)
                 /* the method length cannot be longer than the entire passed
                    in data, so we use this to detect crazy input data */
                 return ssh2_err(session, LIBSSH2_ERROR_OUT_OF_BOUNDARY,
@@ -1427,7 +1440,7 @@ retry_auth:
                 return ssh2_err(session, LIBSSH2_ERROR_ALLOC,
                                 "Unable to allocate memory "
                                 "for public key data");
-            memcpy(session->userauth_pblc_method, pubkeydata + 4, method_len);
+            memcpy(session->userauth_pblc_method, method_ptr, method_len);
             session->userauth_pblc_method[method_len] = '\0';
 
             if(method_len != strlen(session->userauth_pblc_method)) {

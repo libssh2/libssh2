@@ -630,6 +630,11 @@ int ssh2_packet_add(LIBSSH2_SESSION *session, unsigned char *data,
     uint32_t channel = 0;
     uint32_t len = 0;
     unsigned char want_reply = 0;
+    struct string_buf pktbuf;
+    uint32_t channel_id = 0;
+    uint32_t bytestoadd = 0;
+    char *open_type = NULL;
+    size_t open_type_len = 0;
 
     switch(session->packAdd_state) {
     case ssh2_NB_state_idle:
@@ -891,13 +896,17 @@ int ssh2_packet_add(LIBSSH2_SESSION *session, unsigned char *data,
 
         case SSH_MSG_GLOBAL_REQUEST:
             if(datalen >= 5) {
+                char *req_name;
+                size_t req_len;
+
                 want_reply = 0;
-                len = ssh2_ntohu32(data + 1);
-                if(len <= (UINT_MAX - 6) && datalen >= (6 + len)) {
-                    want_reply = data[5 + len];
+                ssh2_string_buf_init(&pktbuf, data, datalen);
+                if(!ssh2_skip_bytes(&pktbuf, 1) &&
+                   !ssh2_get_chars(&pktbuf, &req_name, &req_len) &&
+                   !ssh2_get_byte(&pktbuf, &want_reply)) {
                     ssh2_deb((session, LIBSSH2_TRACE_CONN,
                               "Received global request type %.*s (wr %X)",
-                              (int)len, data + 5, want_reply));
+                              (int)req_len, req_name, want_reply));
                 }
 
                 if(want_reply) {
@@ -937,9 +946,11 @@ ssh2_packet_add_jump_point5:
             /* packet_type(1) + channelno(4) + datalen(4) */
             data_head += 9;
 
-            if(datalen >= data_head)
-                channelp =
-                    ssh2_channel_locate(session, ssh2_ntohu32(data + 1));
+            ssh2_string_buf_init(&pktbuf, data, datalen);
+            if(datalen >= data_head &&
+               !ssh2_skip_bytes(&pktbuf, 1) &&
+               !ssh2_get_u32(&pktbuf, &channel_id))
+                channelp = ssh2_channel_locate(session, channel_id);
 
             if(!channelp) {
                 ssh2_err(session, LIBSSH2_ERROR_CHANNEL_UNKNOWN,
@@ -952,7 +963,7 @@ ssh2_packet_add_jump_point5:
             {
                 uint32_t stream_id = 0;
                 if(msg == SSH_MSG_CHANNEL_EXTENDED_DATA)
-                    stream_id = ssh2_ntohu32(data + 5);
+                    (void)ssh2_get_u32(&pktbuf, &stream_id);
 
                 ssh2_deb((session, LIBSSH2_TRACE_CONN,
                           "%ld bytes packet_add() for %u/%u/%u",
@@ -1060,9 +1071,10 @@ ssh2_packet_add_jump_point1:
              */
 
         case SSH_MSG_CHANNEL_EOF:
-            if(datalen >= 5)
-                channelp =
-                    ssh2_channel_locate(session, ssh2_ntohu32(data + 1));
+            ssh2_string_buf_init(&pktbuf, data, datalen);
+            if(!ssh2_skip_bytes(&pktbuf, 1) &&
+               !ssh2_get_u32(&pktbuf, &channel_id))
+                channelp = ssh2_channel_locate(session, channel_id);
             if(!channelp)
                 /* We may have freed already, quietly ignore this... */
                 ;
@@ -1209,9 +1221,10 @@ clean_exit:
              */
 
         case SSH_MSG_CHANNEL_CLOSE:
-            if(datalen >= 5)
-                channelp =
-                    ssh2_channel_locate(session, ssh2_ntohu32(data + 1));
+            ssh2_string_buf_init(&pktbuf, data, datalen);
+            if(!ssh2_skip_bytes(&pktbuf, 1) &&
+               !ssh2_get_u32(&pktbuf, &channel_id))
+                channelp = ssh2_channel_locate(session, channel_id);
             if(!channelp) {
                 /* We may have freed already, quietly ignore this... */
                 SSH2_FREE(session, data);
@@ -1238,11 +1251,12 @@ clean_exit:
              */
 
         case SSH_MSG_CHANNEL_OPEN:
-            if(datalen < 17)
+            ssh2_string_buf_init(&pktbuf, data, datalen);
+            if(datalen < 17 || ssh2_skip_bytes(&pktbuf, 1) ||
+               ssh2_get_chars(&pktbuf, &open_type, &open_type_len))
                 ;
-            else if(datalen >= (sizeof("forwarded-tcpip") - 1 + 5) &&
-                    ssh2_ntohu32(data + 1) == sizeof("forwarded-tcpip") - 1 &&
-                    !memcmp(data + 5, "forwarded-tcpip",
+            else if(open_type_len == sizeof("forwarded-tcpip") - 1 &&
+                    !memcmp(open_type, "forwarded-tcpip",
                             sizeof("forwarded-tcpip") - 1)) {
 
                 /* init the state struct */
@@ -1254,9 +1268,8 @@ ssh2_packet_add_jump_point2:
                 rc = packet_queue_listener(session, data, datalen,
                                            &session->packAdd_Qlstn_state);
             }
-            else if(datalen >= (sizeof("x11") - 1 + 5) &&
-                    ssh2_ntohu32(data + 1) == sizeof("x11") - 1 &&
-                    !memcmp(data + 5, "x11", sizeof("x11") - 1)) {
+            else if(open_type_len == sizeof("x11") - 1 &&
+                    !memcmp(open_type, "x11", sizeof("x11") - 1)) {
 
                 /* init the state struct */
                 memset(&session->packAdd_x11open_state, 0,
@@ -1267,10 +1280,8 @@ ssh2_packet_add_jump_point3:
                 rc = packet_x11_open(session, data, datalen,
                                      &session->packAdd_x11open_state);
             }
-            else if(datalen >= (sizeof("auth-agent@openssh.com") - 1 + 5) &&
-                    ssh2_ntohu32(data + 1) ==
-                        sizeof("auth-agent@openssh.com") - 1 &&
-                    !memcmp(data + 5, "auth-agent@openssh.com",
+            else if(open_type_len == sizeof("auth-agent@openssh.com") - 1 &&
+                    !memcmp(open_type, "auth-agent@openssh.com",
                             sizeof("auth-agent@openssh.com") - 1)) {
 
                 /* init the state struct */
@@ -1295,12 +1306,11 @@ ssh2_packet_add_jump_authagent:
                uint32    bytes to add
              */
         case SSH_MSG_CHANNEL_WINDOW_ADJUST:
-            if(datalen < 9)
-                ;
-            else {
-                uint32_t bytestoadd = ssh2_ntohu32(data + 5);
-                channelp =
-                    ssh2_channel_locate(session, ssh2_ntohu32(data + 1));
+            ssh2_string_buf_init(&pktbuf, data, datalen);
+            if(!ssh2_skip_bytes(&pktbuf, 1) &&
+               !ssh2_get_u32(&pktbuf, &channel_id) &&
+               !ssh2_get_u32(&pktbuf, &bytestoadd)) {
+                channelp = ssh2_channel_locate(session, channel_id);
                 if(channelp) {
                     if(bytestoadd > UINT32_MAX - channelp->local.window_size)
                         rc = ssh2_err(session, LIBSSH2_ERROR_PROTO,
