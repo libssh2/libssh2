@@ -257,8 +257,8 @@ static int wcng_bn_mod_exp(ssh2_bn *r, const ssh2_bn *a, const ssh2_bn *p,
                                         BCRYPT_PAD_NONE);
                     wcng_zero_free(bignum, length);
                     if(BCRYPT_SUCCESS(ret) &&
-                       (!offset || wcng_bn_resize(r, offset)))
-                        ret = (NTSTATUS)STATUS_NO_MEMORY;
+                        (!offset || wcng_bn_resize(r, offset)))
+                    ret = (NTSTATUS)STATUS_NO_MEMORY;
                 }
                 else
                     ret = (NTSTATUS)STATUS_NO_MEMORY;
@@ -596,18 +596,18 @@ void ssh2_crypto_init(void)
         BCRYPT_ALG_HANDLE alg_handle_ecdh;
 
         ret = BCryptOpenAlgorithmProvider(
-            &alg_handle_ecdsa,
-            wcng_ecdsa_algs[curve].provider[WCNG_ECC_KEYTYPE_ECDSA],
-            NULL,
-            0);
+                &alg_handle_ecdsa,
+                wcng_ecdsa_algs[curve].provider[WCNG_ECC_KEYTYPE_ECDSA],
+                NULL,
+                0);
         if(BCRYPT_SUCCESS(ret))
             ssh2_wcng.hAlgECDSA[curve] = alg_handle_ecdsa;
 
         ret = BCryptOpenAlgorithmProvider(
-            &alg_handle_ecdh,
-            wcng_ecdsa_algs[curve].provider[WCNG_ECC_KEYTYPE_ECDH],
-            NULL,
-            0);
+                &alg_handle_ecdh,
+                wcng_ecdsa_algs[curve].provider[WCNG_ECC_KEYTYPE_ECDH],
+                NULL,
+                0);
         if(BCRYPT_SUCCESS(ret))
             ssh2_wcng.hAlgECDH[curve] = alg_handle_ecdh;
     }
@@ -1114,6 +1114,16 @@ static size_t wcng_bn_size(const unsigned char *bignum, size_t length)
 }
 #endif /* LIBSSH2_RSA || LIBSSH2_DSA */
 
+#if LIBSSH2_ECDSA || LIBSSH2_RSA
+static void wcng_strip_leading_zeros(const unsigned char **buf, size_t *len)
+{
+    while(*len > 0 && (*buf)[0] == 0x00) {
+        (*buf)++;
+        (*len)--;
+    }
+}
+#endif
+
 #if LIBSSH2_RSA
 /*******************************************************************/
 /*
@@ -1174,50 +1184,50 @@ int ssh2_rsa_new(ssh2_rsa_ctx **rsa, LIBSSH2_SESSION *session,
 
         if(plen < p1len)
             memcpy((unsigned char *)rsakey + offset + p1len - plen,
-                   pdata, plen);
+                    pdata, plen);
         else
             memcpy((unsigned char *)rsakey + offset,
-                   pdata + plen - p1len, p1len);
+                    pdata + plen - p1len, p1len);
         offset += p1len;
 
         if(qlen < p2len)
             memcpy((unsigned char *)rsakey + offset + p2len - qlen,
-                   qdata, qlen);
+                qdata, qlen);
         else
             memcpy((unsigned char *)rsakey + offset,
-                   qdata + qlen - p2len, p2len);
+                    qdata + qlen - p2len, p2len);
         offset += p2len;
 
         if(e1len < p1len)
             memcpy((unsigned char *)rsakey + offset + p1len - e1len,
-                   e1data, e1len);
+                    e1data, e1len);
         else
             memcpy((unsigned char *)rsakey + offset,
-                   e1data + e1len - p1len, p1len);
+                    e1data + e1len - p1len, p1len);
         offset += p1len;
 
         if(e2len < p2len)
             memcpy((unsigned char *)rsakey + offset + p2len - e2len,
-                   e2data, e2len);
+                    e2data, e2len);
         else
             memcpy((unsigned char *)rsakey + offset,
-                   e2data + e2len - p2len, p2len);
+                    e2data + e2len - p2len, p2len);
         offset += p2len;
 
         if(coefflen < p1len)
             memcpy((unsigned char *)rsakey + offset + p1len - coefflen,
-                   coeffdata, coefflen);
+                    coeffdata, coefflen);
         else
             memcpy((unsigned char *)rsakey + offset,
-                   coeffdata + coefflen - p1len, p1len);
+                        coeffdata + coefflen - p1len, p1len);
         offset += p1len;
 
         if(dlen < mlen)
             memcpy((unsigned char *)rsakey + offset + mlen - dlen,
-                   ddata, dlen);
+                    ddata, dlen);
         else
             memcpy((unsigned char *)rsakey + offset,
-                   ddata + dlen - mlen, mlen);
+                    ddata + dlen - mlen, mlen);
 
         lpszBlobType = BCRYPT_RSAFULLPRIVATE_BLOB;
         rsakey->Magic = BCRYPT_RSAFULLPRIVATE_MAGIC;
@@ -1291,15 +1301,210 @@ static int wcng_rsa_new_priv_parse(ssh2_rsa_ctx **rsa,
     return 0;
 }
 
+/* Format SSH wire public key blob for RSA:
+   string("ssh-rsa") || mpint(e) || mpint(n) */
+static int wcng_rsa_point_to_pubkey(LIBSSH2_SESSION *session,
+                                    const unsigned char *e, size_t elen,
+                                    const unsigned char *n, size_t nlen,
+                                    char **method,
+                                    unsigned char **pubkeydata,
+                                    size_t *pubkeydata_len)
+{
+    unsigned char *out, *p;
+    char *method_buf;
+    size_t epad = (elen > 0 && (e[0] & 0x80)) ? 1 : 0;
+    size_t npad = (nlen > 0 && (n[0] & 0x80)) ? 1 : 0;
+    size_t total_len = (4 + 7) + (4 + epad + elen) + (4 + npad + nlen);
+
+    method_buf = SSH2_ALLOC(session, 8);
+    if(!method_buf)
+        return ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                        "Unable to allocate RSA method string");
+    memcpy(method_buf, "ssh-rsa", 8);
+
+    out = SSH2_ALLOC(session, total_len);
+    if(!out) {
+        SSH2_FREE(session, method_buf);
+        return ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                        "Unable to allocate RSA public key blob");
+    }
+
+    p = out;
+    ssh2_store_str(&p, "ssh-rsa", 7);
+
+    /* Store MPInt e (prepend 0x00 if MSB is set) */
+    ssh2_htonu32(p, (uint32_t)(epad + elen));
+    p += 4;
+    if(epad)
+        *p++ = 0x00;
+    memcpy(p, e, elen);
+    p += elen;
+
+    /* Store MPInt n (prepend 0x00 if MSB is set) */
+    ssh2_htonu32(p, (uint32_t)(npad + nlen));
+    p += 4;
+    if(npad)
+        *p++ = 0x00;
+    memcpy(p, n, nlen);
+
+    *method = method_buf;
+    *pubkeydata = out;
+    *pubkeydata_len = total_len;
+
+    return 0;
+}
+
+static int wcng_rsa_openssh_priv_to_pubkey(LIBSSH2_SESSION *session,
+                                           struct string_buf *decrypted,
+                                           char **method,
+                                           unsigned char **pubkeydata,
+                                           size_t *pubkeydata_len,
+                                           ssh2_rsa_ctx **rsa)
+{
+    int rc = 0;
+    size_t nlen, elen, dlen, plen, qlen, coefflen, commentlen;
+    unsigned char *n, *e, *d, *p, *q, *coeff, *comment;
+    const unsigned char* cn, * ce, * cp, * cq;
+    BCRYPT_RSAKEY_BLOB *rsakey = NULL;
+    BCRYPT_KEY_HANDLE hKey = NULL;
+    size_t keylen;
+    unsigned char *dst;
+    NTSTATUS ret;
+
+    ssh2_deb((session, LIBSSH2_TRACE_AUTH,
+              "Computing RSA keys from private key data"));
+
+    /* public key data */
+    if(ssh2_get_bignum_bytes(decrypted, &n, &nlen))
+        return ssh2_err(session, LIBSSH2_ERROR_PROTO, "RSA no n");
+
+    if(ssh2_get_bignum_bytes(decrypted, &e, &elen))
+        return ssh2_err(session, LIBSSH2_ERROR_PROTO, "RSA no e");
+
+    /* private key data */
+    if(ssh2_get_bignum_bytes(decrypted, &d, &dlen))
+        return ssh2_err(session, LIBSSH2_ERROR_PROTO, "RSA no d");
+
+    if(ssh2_get_bignum_bytes(decrypted, &coeff, &coefflen))
+        return ssh2_err(session, LIBSSH2_ERROR_PROTO, "RSA no coeff");
+
+    if(ssh2_get_bignum_bytes(decrypted, &p, &plen))
+        return ssh2_err(session, LIBSSH2_ERROR_PROTO, "RSA no p");
+
+    if(ssh2_get_bignum_bytes(decrypted, &q, &qlen))
+        return ssh2_err(session, LIBSSH2_ERROR_PROTO, "RSA no q");
+
+    (void)ssh2_get_string(decrypted, &comment, &commentlen);
+
+    cn = n;
+    ce = e;
+    cp = p;
+    cq = q;
+    wcng_strip_leading_zeros(&cn, &nlen);
+    wcng_strip_leading_zeros(&ce, &elen);
+    wcng_strip_leading_zeros(&cp, &plen);
+    wcng_strip_leading_zeros(&cq, &qlen);
+
+    if(nlen == 0 || elen == 0 || plen == 0 || qlen == 0)
+        return ssh2_err(session, LIBSSH2_ERROR_PROTO, "RSA empty parameter");
+
+    /* Build BCRYPT_RSAPRIVATE_BLOB: header || e || n || p || q */
+    keylen = sizeof(BCRYPT_RSAKEY_BLOB) + elen + nlen + plen + qlen;
+    rsakey = SSH2_ALLOC(session, keylen);
+    if(!rsakey)
+        return ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                        "Unable to allocate memory for private key data");
+
+    rsakey->Magic = BCRYPT_RSAPRIVATE_MAGIC;
+    rsakey->BitLength = (ULONG)(nlen * 8);
+    rsakey->cbPublicExp = (ULONG)elen;
+    rsakey->cbModulus = (ULONG)nlen;
+    rsakey->cbPrime1 = (ULONG)plen;
+    rsakey->cbPrime2 = (ULONG)qlen;
+
+    dst = (unsigned char *)(rsakey + 1);
+    memcpy(dst, e, elen); dst += elen;
+    memcpy(dst, n, nlen); dst += nlen;
+    memcpy(dst, p, plen); dst += plen;
+    memcpy(dst, q, qlen);
+
+    ret = BCryptImportKeyPair(ssh2_wcng.hAlgRSA, NULL, BCRYPT_RSAPRIVATE_BLOB,
+                              &hKey, (PUCHAR)rsakey, (ULONG)keylen, 0);
+    if(!BCRYPT_SUCCESS(ret)) {
+        ssh2_zero_free(session, rsakey, keylen);
+        return ssh2_err(session, LIBSSH2_ERROR_PUBLICKEY_PROTOCOL,
+                        "Could not import RSA private key");
+    }
+
+    if(pubkeydata && pubkeydata_len && method) {
+        rc = wcng_rsa_point_to_pubkey(session, e, elen, n, nlen,
+                                    method, pubkeydata, pubkeydata_len);
+        if(rc) {
+            BCryptDestroyKey(hKey);
+            ssh2_zero_free(session, rsakey, keylen);
+            return rc;
+        }
+    }
+
+    if(rsa) {
+        *rsa = SSH2_ALLOC(session, sizeof(ssh2_rsa_ctx));
+        if(!*rsa) {
+            BCryptDestroyKey(hKey);
+            ssh2_zero_free(session, rsakey, keylen);
+            if(pubkeydata && *pubkeydata) {
+                SSH2_SAFEFREE(session, *pubkeydata);
+            }
+            if(method && *method) {
+                SSH2_SAFEFREE(session, *method);
+            }
+            return ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                            "Unable to allocate memory for RSA context");
+        }
+        (*rsa)->hKey = hKey;
+        (*rsa)->pbKeyObject = rsakey;
+        (*rsa)->cbKeyObject = (DWORD)keylen;
+    }
+    else {
+        BCryptDestroyKey(hKey);
+        ssh2_zero_free(session, rsakey, keylen);
+    }
+    return 0;
+}
+
+static int wcng_key_from_openssh(LIBSSH2_SESSION *session,
+                                 void **key_ctx,
+                                 const char *want_method,
+                                 char **method,
+                                 unsigned char **pubkeydata,
+                                 size_t *pubkeydata_len,
+                                 const char *privkeyfile,
+                                 const char *privkeyblob,
+                                 size_t privkeyblob_len,
+                                 const char *passphrase);
+
 int ssh2_rsa_new_priv(ssh2_rsa_ctx **rsa,
                       LIBSSH2_SESSION *session,
                       const char *filename,
                       const char *blob, size_t blob_len,
                       const char *passphrase)
 {
+    int rc;
     unsigned char *pbEncoded;
     size_t cbEncoded;
 
+    if(!rsa || !session || (!filename && !blob))
+        return LIBSSH2_ERROR_INVAL;
+
+    *rsa = NULL;
+
+    /* Try OpenSSH format first */
+    rc = wcng_key_from_openssh(session, (void **)rsa, "ssh-rsa", NULL, NULL,
+                               NULL, filename, blob, blob_len, passphrase);
+    if(rc == 0 || rc == LIBSSH2_ERROR_DECRYPT
+        || rc == LIBSSH2_ERROR_KEYFILE_AUTH_FAILED)
+        return rc;
+
+    /* Fall back to legacy PEM RSA format */
     if(wcng_load_priv(session, filename, blob, blob_len, passphrase,
                       &pbEncoded, &cbEncoded, 1, 0))
         return -1;
@@ -1353,7 +1558,7 @@ static int wcng_rsa_sha_sign(ssh2_rsa_ctx *rsa, LIBSSH2_SESSION *session,
         paddingInfo.pszAlgId = BCRYPT_SHA512_ALGORITHM;
     else {
         ssh2_err(session, LIBSSH2_ERROR_PROTO,
-                 "Unsupported hash digest length");
+                "Unsupported hash digest length");
         return -1;
     }
 
@@ -1371,8 +1576,8 @@ static int wcng_rsa_sha_sign(ssh2_rsa_ctx *rsa, LIBSSH2_SESSION *session,
         sig = SSH2_ALLOC(session, siglen);
         if(sig) {
             ret = BCryptSignHash(rsa->hKey, &paddingInfo,
-                                 data, datalen, sig, siglen,
-                                 &cbData, BCRYPT_PAD_PKCS1);
+                                    data, datalen, sig, siglen,
+                                    &cbData, BCRYPT_PAD_PKCS1);
             if(BCRYPT_SUCCESS(ret)) {
                 *signature_len = siglen;
                 *signature = sig;
@@ -1441,7 +1646,7 @@ int ssh2_dsa_new(ssh2_dsa_ctx **dsa, LIBSSH2_SESSION *session,
     int ret;
 
     length = max(max(wcng_bn_size(pdata, plen),
-                     wcng_bn_size(gdata, glen)),
+                 wcng_bn_size(gdata, glen)),
                  wcng_bn_size(ydata, ylen));
     offset = sizeof(BCRYPT_DSA_KEY_BLOB);
     keylen = offset + length * 3;
@@ -1467,26 +1672,26 @@ int ssh2_dsa_new(ssh2_dsa_ctx **dsa, LIBSSH2_SESSION *session,
 
     if(plen < length)
         memcpy((unsigned char *)dsakey + offset + length - plen,
-               pdata, plen);
+                pdata, plen);
     else
         memcpy((unsigned char *)dsakey + offset,
-               pdata + plen - length, length);
+                pdata + plen - length, length);
     offset += length;
 
     if(glen < length)
         memcpy((unsigned char *)dsakey + offset + length - glen,
-               gdata, glen);
+                gdata, glen);
     else
         memcpy((unsigned char *)dsakey + offset,
-               gdata + glen - length, length);
+                gdata + glen - length, length);
     offset += length;
 
     if(ylen < length)
         memcpy((unsigned char *)dsakey + offset + length - ylen,
-               ydata, ylen);
+                ydata, ylen);
     else
         memcpy((unsigned char *)dsakey + offset,
-               ydata + ylen - length, length);
+                ydata + ylen - length, length);
 
     if(xdata && xlen > 0) {
         offset += length;
@@ -1608,16 +1813,16 @@ int ssh2_dsa_sha1_sign(ssh2_dsa_ctx *dsa, LIBSSH2_SESSION *session,
         siglen = cbData;
         if(siglen == 40) {
             sig = SSH2_ALLOC(session, siglen);
-            if(sig) {
-                ret = BCryptSignHash(dsa->hKey, NULL, data, datalen,
-                                     sig, siglen, &cbData, 0);
-                if(BCRYPT_SUCCESS(ret))
-                    memcpy(signature, sig, siglen);
+        if(sig) {
+            ret = BCryptSignHash(dsa->hKey, NULL, data, datalen,
+                                sig, siglen, &cbData, 0);
+            if(BCRYPT_SUCCESS(ret))
+                memcpy(signature, sig, siglen);
 
-                ssh2_zero_free(session, sig, siglen);
-            }
-            else
-                ret = (NTSTATUS)STATUS_NO_MEMORY;
+            ssh2_zero_free(session, sig, siglen);
+        }
+        else
+            ret = (NTSTATUS)STATUS_NO_MEMORY;
         }
         else
             ret = (NTSTATUS)STATUS_INVALID_PARAMETER;
@@ -1667,7 +1872,7 @@ static int wcng_ecdsa_decode_uncompressed_point(
 
     for(curve = 0; curve < SSH2_ARRAYSIZE(wcng_ecdsa_algs); curve++)
         if(wcng_ecdsa_algs[curve].point_length ==
-           (encoded_point_len - 1) / 2) {
+            (encoded_point_len - 1) / 2) {
 
             point->curve = (ssh2_curve_type)curve;
 
@@ -1774,7 +1979,7 @@ static int wcng_publickey_from_point(IN LIBSSH2_SESSION *session,
 
     ecc_blob->cbKey = point->x_len;
     ecc_blob->dwMagic =
-        wcng_ecdsa_algs[point->curve].public_import_magic[keytype];
+      wcng_ecdsa_algs[point->curve].public_import_magic[keytype];
 
     /** Copy x, y */
     memcpy((char *)ecc_blob + sizeof(BCRYPT_ECCKEY_BLOB),
@@ -1826,11 +2031,15 @@ static int wcng_privatekey_from_point(IN LIBSSH2_SESSION *session,
     if(q->x_len != q->y_len)
         return LIBSSH2_ERROR_INVAL;
 
+    wcng_strip_leading_zeros(&d, &d_len);
+    if(d_len > q->x_len)
+        return LIBSSH2_ERROR_INVAL;
+
     *key = NULL;
 
     /* Initialize a blob to import */
     ecc_blob_len =
-        sizeof(BCRYPT_ECCKEY_BLOB) + q->x_len + q->y_len + d_len;
+        sizeof(BCRYPT_ECCKEY_BLOB) + q->x_len * 3;
     ecc_blob = SSH2_ALLOC(session, ecc_blob_len);
     if(!ecc_blob)
         return LIBSSH2_ERROR_ALLOC;
@@ -1844,7 +2053,8 @@ static int wcng_privatekey_from_point(IN LIBSSH2_SESSION *session,
            q->x, q->x_len);
     memcpy((char *)ecc_blob + sizeof(BCRYPT_ECCKEY_BLOB) + q->x_len,
            q->y, q->y_len);
-    memcpy((char *)ecc_blob + sizeof(BCRYPT_ECCKEY_BLOB) + q->x_len + q->y_len,
+    wcng_memcpy_with_be_padding((unsigned char *)ecc_blob
+           + sizeof(BCRYPT_ECCKEY_BLOB) + q->x_len + q->y_len, q->x_len,
            d, d_len);
 
     status = BCryptImportKeyPair(
@@ -1864,7 +2074,7 @@ static int wcng_privatekey_from_point(IN LIBSSH2_SESSION *session,
     result = LIBSSH2_ERROR_NONE;
 
 cleanup:
-    SSH2_FREE(session, ecc_blob);
+    ssh2_zero_free(session, ecc_blob, ecc_blob_len);
     return result;
 }
 
@@ -1958,6 +2168,53 @@ cleanup:
         SSH2_FREE(session, ecc_blob);
 
     return result;
+}
+
+/*
+ * Format SSH wire-format ECDSA public key and method name from curve + point
+ */
+static int wcng_ecdsa_point_to_pubkey(LIBSSH2_SESSION *session,
+                                      ssh2_curve_type curve,
+                                      const unsigned char *pointbuf,
+                                      size_t pointbuf_len,
+                                      char **method,
+                                      unsigned char **pubkeydata,
+                                      size_t *pubkeydata_len)
+{
+    const char *alg_name;
+    size_t alg_len, key_len;
+    char *method_buf = NULL;
+    unsigned char *key = NULL, *p;
+
+    if(curve >= SSH2_ARRAYSIZE(wcng_ecdsa_algs))
+        return -1;
+
+    alg_name = wcng_ecdsa_algs[curve].name;
+    alg_len = strlen(alg_name); /* 19: "ecdsa-sha2-nistp256" */
+
+    method_buf = SSH2_ALLOC(session, alg_len + 1);
+    if(!method_buf)
+        return ssh2_err(session, LIBSSH2_ERROR_ALLOC, "out of memory");
+    memcpy(method_buf, alg_name, alg_len + 1);
+
+    /* Key form:string(alg_name)+string(domain "nistpXXX")+string(pointbuf) */
+    key_len = 4 + alg_len + 4 + 8 + 4 + pointbuf_len;
+    key = p = SSH2_ALLOC(session, key_len);
+    if(!key) {
+        SSH2_FREE(session, method_buf);
+        return ssh2_err(session, LIBSSH2_ERROR_ALLOC, "out of memory");
+    }
+
+    ssh2_store_str(&p, method_buf, alg_len);
+    ssh2_store_str(&p, method_buf + sizeof("ecdsa-sha2-") - 1, 8);
+    ssh2_store_str(&p, pointbuf, pointbuf_len);
+
+    *method = method_buf;
+    *pubkeydata = key;
+    if(pubkeydata_len)
+        *pubkeydata_len = key_len;
+
+    return 0;
 }
 
 /*******************************************************************/
@@ -2338,119 +2595,232 @@ cleanup:
     return result;
 }
 
-static int wcng_ecdsa_new_priv_parse(ssh2_ecdsa_ctx **ec_ctx,
-                                     LIBSSH2_SESSION *session,
-                                     const unsigned char *privatekey,
-                                     size_t privatekey_len)
+static int wcng_ecdsa_openssh_priv_to_pubkey(LIBSSH2_SESSION *session,
+                                             ssh2_curve_type curve,
+                                             struct string_buf *decrypted,
+                                             char **method,
+                                             unsigned char **pubkeydata,
+                                             size_t *pubkeydata_len,
+                                             ssh2_ecdsa_ctx **ec_ctx)
 {
-    char *keytype = NULL;
-    size_t keytype_len;
-
-    unsigned char *ignore;
-    size_t ignore_len;
-
-    unsigned char *publickey;
-    size_t publickey_len;
-
-    ssh2_curve_type curve;
-    int result;
-    uint32_t check1, check2;
-    struct string_buf data_buffer;
-
+    int rc = 0;
+    size_t curvebuf_len, exponent_len, pointbuf_len;
+    unsigned char *curvebuf, *exponent, *pointbuf;
     struct ecdsa_point q;
-    unsigned char *d;
-    size_t d_len;
-
     BCRYPT_KEY_HANDLE key_handle = NULL;
+    ssh2_ecdsa_ctx *ctx = NULL;
 
-    *ec_ctx = SSH2_ALLOC(session, sizeof(ssh2_ecdsa_ctx));
-    if(!*ec_ctx) {
-        result = LIBSSH2_ERROR_ALLOC;
-        goto cleanup;
+    ssh2_deb((session, LIBSSH2_TRACE_AUTH,
+              "Computing ECDSA keys from private key data"));
+
+    if(ssh2_get_string(decrypted, &curvebuf, &curvebuf_len) || !curvebuf_len)
+        return ssh2_err(session, LIBSSH2_ERROR_PROTO, "ECDSA no curve");
+
+    if(ssh2_get_string(decrypted, &pointbuf, &pointbuf_len))
+        return ssh2_err(session, LIBSSH2_ERROR_PROTO, "ECDSA no point");
+
+    if(ssh2_get_bignum_bytes(decrypted, &exponent, &exponent_len))
+        return ssh2_err(session, LIBSSH2_ERROR_PROTO, "ECDSA no exponent");
+
+    if(wcng_ecdsa_decode_uncompressed_point(pointbuf, pointbuf_len, &q) !=
+       LIBSSH2_ERROR_NONE || q.curve != curve)
+        return ssh2_err(session, LIBSSH2_ERROR_PROTO,
+                        "ECDSA invalid public point");
+
+    if(wcng_privatekey_from_point(session, WCNG_ECC_KEYTYPE_ECDSA,
+       &q, exponent, exponent_len,
+       &key_handle) != LIBSSH2_ERROR_NONE)
+        return ssh2_err(session, LIBSSH2_ERROR_PROTO,
+                        "ECDSA could not create key");
+
+    ctx = SSH2_ALLOC(session, sizeof(ssh2_ecdsa_ctx));
+    if(!ctx) {
+        BCryptDestroyKey(key_handle);
+        return ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                        "Unable to allocate memory for private key data");
+    }
+    ctx->handle = key_handle;
+    ctx->curve = curve;
+
+    if(pubkeydata && method) {
+        rc = wcng_ecdsa_point_to_pubkey(session, curve, pointbuf, pointbuf_len,
+                                        method, pubkeydata, pubkeydata_len);
     }
 
-    data_buffer.data = SSH2_UNCONST(privatekey);
-    data_buffer.dataptr = data_buffer.data;
-    data_buffer.len = privatekey_len;
+    if(rc == 0 && ec_ctx)
+        *ec_ctx = ctx;
+    else
+        ssh2_ecdsa_free(ctx, session);
 
-    /* Read the 2 checkints and check that they match */
-    result = ssh2_get_u32(&data_buffer, &check1);
-    if(result != LIBSSH2_ERROR_NONE)
-        goto cleanup;
+    return rc;
+}
 
-    result = ssh2_get_u32(&data_buffer, &check2);
-    if(result != LIBSSH2_ERROR_NONE)
-        goto cleanup;
+/*
+ * Minimal DER TLV reader for SEC1 ECPrivateKey:
+ * SEQUENCE {
+ *   version        INTEGER (1),
+ *   privateKey     OCTET STRING,
+ *   parameters [0] EXPLICIT OBJECT IDENTIFIER OPTIONAL,
+ *   publicKey  [1] EXPLICIT BIT STRING OPTIONAL
+ * }
+ */
+static int wcng_der_read_tlv(const unsigned char **p, const unsigned char *end,
+                             unsigned char *tag,
+                             const unsigned char **val, size_t *val_len) {
+    size_t len;
 
-    if(check1 != check2) {
-        result = LIBSSH2_ERROR_FILE;
-        goto cleanup;
+    if(*p >= end)
+        return -1;
+
+    *tag = *(*p)++;
+    if(*p >= end)
+        return -1;
+
+    len = *(*p)++;
+    if(len & 0x80) {
+        size_t nbytes = len & 0x7F;
+        if(nbytes == 0 || nbytes > sizeof(size_t)
+           || (size_t)(end - *p) < nbytes)
+            return -1;
+        len = 0;
+        while(nbytes--)
+            len = (len << 8) | *(*p)++;
     }
 
-    /* What follows is a key as defined in */
-    /* draft-miller-ssh-agent, section-3.2.2 */
+    if((size_t)(end - *p) < len)
+        return -1;
 
-    /* Read the key type */
-    result = ssh2_get_chars(&data_buffer, &keytype, &keytype_len);
-    if(result != LIBSSH2_ERROR_NONE)
-        goto cleanup;
+    *val = *p;
+    *val_len = len;
+    *p += len;
+    return 0;
+}
 
-    result = wcng_ecdsa_curve_type_from_name(keytype, keytype_len, &curve);
-    if(result < 0)
-        goto cleanup;
+static int wcng_ecdsa_pem_parse_der(LIBSSH2_SESSION *session,
+                                    const unsigned char *der, size_t der_len,
+                                    ssh2_curve_type *out_curve,
+                                    const unsigned char **out_priv,
+                                    size_t *out_priv_len,
+                                    const unsigned char **out_pub,
+                                    size_t *out_pub_len) {
+    /* NIST P-256 (1.2.840.10045.3.1.7),
+       P-384 (1.3.132.0.34),
+       P-521 (1.3.132.0.35) */
+    static const unsigned char oid_p256[] = { 0x06, 0x08, 0x2A, 0x86, 0x48,
+                                              0xCE, 0x3D, 0x03, 0x01, 0x07 };
+    static const unsigned char oid_p384[] = { 0x06, 0x05, 0x2B, 0x81, 0x04,
+                                              0x00, 0x22 };
+    static const unsigned char oid_p521[] = { 0x06, 0x05, 0x2B, 0x81, 0x04,
+                                              0x00, 0x23 };
 
-    /* Read the curve */
-    result = ssh2_get_string(&data_buffer, &ignore, &ignore_len);
-    if(result != LIBSSH2_ERROR_NONE)
-        goto cleanup;
+    const unsigned char *p = der, *end = der + der_len;
+    const unsigned char *seq, *val;
+    size_t seq_len, val_len;
+    unsigned char tag;
+    int have_curve = 0, have_pub = 0;
 
-    /* Read Q */
-    result = ssh2_get_string(&data_buffer, &publickey, &publickey_len);
-    if(result != LIBSSH2_ERROR_NONE)
-        goto cleanup;
+    (void)session;
 
-    result = wcng_ecdsa_decode_uncompressed_point(
-        publickey,
-        publickey_len,
-        &q);
-    if(result != LIBSSH2_ERROR_NONE)
-        goto cleanup;
+    if(wcng_der_read_tlv(&p, end, &tag, &seq, &seq_len) || tag != 0x30)
+        return -1;
 
-    /* Read d */
-    result = ssh2_get_bignum_bytes(&data_buffer, &d, &d_len);
-    if(result != LIBSSH2_ERROR_NONE)
-        goto cleanup;
+    p = seq;
+    end = seq + seq_len;
 
-    /* Ignore the rest (comment, etc) */
+    /* 1. version INTEGER == 1 */
+    if(wcng_der_read_tlv(&p, end, &tag, &val, &val_len)
+        || tag != 0x02 || val_len != 1 || val[0] != 1)
+        return -1;
 
-    /* Use Q and d to create a key handle */
-    result = wcng_privatekey_from_point(session,
-        WCNG_ECC_KEYTYPE_ECDSA,
-        &q,
-        d,
-        d_len,
-        &key_handle);
-    if(result != LIBSSH2_ERROR_NONE)
-        goto cleanup;
+    /* 2. privateKey OCTET STRING */
+    if(wcng_der_read_tlv(&p, end, &tag, out_priv, out_priv_len)
+        || tag != 0x04)
+        return -1;
 
-    (*ec_ctx)->curve = q.curve;
-    (*ec_ctx)->handle = key_handle;
+    /* 3. Optional [0] parameters and [1] publicKey */
+    while(p < end) {
+        if(wcng_der_read_tlv(&p, end, &tag, &val, &val_len))
+            return -1;
 
-    result = LIBSSH2_ERROR_NONE;
+        if(tag == 0xA0) { /* [0] EXPLICIT curve OID */
+            if(have_curve)
+                return -1; /* Reject duplicate [0] parameters tag */
 
-cleanup:
+        if(val_len == sizeof(oid_p256)
+            && !memcmp(val, oid_p256, val_len)) {
+            *out_curve = SSH2_EC_CURVE_NISTP256;
+            have_curve = 1;
+        }
+        else if(val_len == sizeof(oid_p384)
+                && !memcmp(val, oid_p384, val_len)) {
+            *out_curve = SSH2_EC_CURVE_NISTP384;
+            have_curve = 1;
+        }
+        else if(val_len == sizeof(oid_p521)
+                && !memcmp(val, oid_p521, val_len)) {
+            *out_curve = SSH2_EC_CURVE_NISTP521;
+            have_curve = 1;
+        }
+        else
+            return -1;
+        }
+        else if(tag == 0xA1) { /* [1] EXPLICIT BIT STRING publicKey */
+            const unsigned char *bp = val, *bend = val + val_len;
+            const unsigned char *bits;
+            size_t bits_len;
+            unsigned char btag;
 
-    if(result != LIBSSH2_ERROR_NONE) {
-        if(key_handle)
-            (void)BCryptDestroyKey(key_handle);
-        if(*ec_ctx)
-            SSH2_SAFEFREE(session, *ec_ctx);
+            if(have_pub)
+                return -1; /* Reject duplicate [1] publicKey tag */
 
-        result = ssh2_err(session, result,
-                          "wcng_ecdsa_new_priv_parse() failed");
+            if(wcng_der_read_tlv(&bp, bend, &btag, &bits, &bits_len)
+               || btag != 0x03 || bits_len < 2 || bits[0] != 0x00)
+                return -1;
+
+            *out_pub = bits + 1; /* skip unused-bits byte (0x00) */
+            *out_pub_len = bits_len - 1;
+            have_pub = 1;
+        }
+        else
+            return -1; /* Reject unexpected ASN.1 tags */
+    }
+    return (have_curve && have_pub) ? 0 : -1;
+}
+
+static int wcng_ecdsa_pem_to_pubkey(LIBSSH2_SESSION *session,
+                                    char **method,
+                                    unsigned char **pubkeydata,
+                                    size_t *pubkeydata_len,
+                                    const char *privkeyfile,
+                                    const char *privkeyblob,
+                                    size_t privkeyblob_len,
+                                    const char *passphrase) {
+    unsigned char *der = NULL;
+    size_t der_len = 0;
+    ssh2_curve_type curve;
+    const unsigned char *priv = NULL, *pub = NULL;
+    size_t priv_len = 0, pub_len = 0;
+    struct ecdsa_point q;
+    int rc;
+
+    rc = ssh2_pem_parse(session, PEM_ECDSA_HEADER, PEM_ECDSA_FOOTER,
+        privkeyfile, privkeyblob, privkeyblob_len,
+        passphrase, &der, &der_len, NULL);
+    if(rc)
+        return rc;
+
+    if(wcng_ecdsa_pem_parse_der(session, der, der_len, &curve,
+        &priv, &priv_len, &pub, &pub_len)
+        || wcng_ecdsa_decode_uncompressed_point(pub, pub_len, &q)
+           != LIBSSH2_ERROR_NONE || q.curve != curve) {
+        ssh2_zero_free(session, der, der_len);
+        return LIBSSH2_ERROR_FILE;
     }
 
-    return result;
+    rc = wcng_ecdsa_point_to_pubkey(session, curve, pub, pub_len,
+                                    method, pubkeydata, pubkeydata_len);
+    ssh2_zero_free(session, der, der_len);
+    return rc;
 }
 
 /*
@@ -2462,30 +2832,61 @@ int ssh2_ecdsa_new_priv(OUT ssh2_ecdsa_ctx **ec_ctx,
                         IN LIBSSH2_SESSION *session,
                         IN const char *filename,
                         IN const char *blob, IN size_t blob_len,
-                        IN const char *passphrase)
-{
+                        IN const char *passphrase) {
     int result;
-    struct string_buf *decrypted = NULL;
+    unsigned char *der = NULL;
+    size_t der_len = 0;
+    ssh2_curve_type curve;
+    const unsigned char *priv = NULL, *pub = NULL;
+    size_t priv_len = 0, pub_len = 0;
+    struct ecdsa_point q;
+    BCRYPT_KEY_HANDLE key_handle = NULL;
 
-    /* Validate parameters */
     if(!ec_ctx || !session || (!filename && !blob))
         return LIBSSH2_ERROR_INVAL;
 
     *ec_ctx = NULL;
 
-    result = ssh2_openssh_pem_parse(session, filename, blob, blob_len,
-                                    passphrase, &decrypted);
+    /* Try OpenSSH format first */
+    result = wcng_key_from_openssh(session, (void **)ec_ctx, "ssh-ecdsa",
+                                   NULL, NULL, NULL,
+                                   filename, blob, blob_len, passphrase);
+    if(result == 0 || result == LIBSSH2_ERROR_DECRYPT
+        || result == LIBSSH2_ERROR_KEYFILE_AUTH_FAILED)
+        return result;
+
+    /* Fall back to legacy SEC1 PEM format */
+    result = ssh2_pem_parse(session, PEM_ECDSA_HEADER, PEM_ECDSA_FOOTER,
+        filename, blob, blob_len,
+        passphrase, &der, &der_len, NULL);
     if(result)
-        goto cleanup;
+        return result;
 
-    result = wcng_ecdsa_new_priv_parse(ec_ctx, session,
-                                       decrypted->data, decrypted->len);
+    if(wcng_ecdsa_pem_parse_der(session, der, der_len, &curve,
+        &priv, &priv_len, &pub, &pub_len)
+        || wcng_ecdsa_decode_uncompressed_point(pub, pub_len, &q)
+           != LIBSSH2_ERROR_NONE
+        || q.curve != curve
+        || wcng_privatekey_from_point(session, WCNG_ECC_KEYTYPE_ECDSA,
+                                      &q, priv, priv_len, &key_handle)
+           != LIBSSH2_ERROR_NONE) {
+        ssh2_zero_free(session, der, der_len);
+        return ssh2_err(session, LIBSSH2_ERROR_PROTO,
+                        "Invalid ECDSA PEM private key");
+    }
 
-cleanup:
-    if(decrypted)
-        ssh2_string_buf_free(session, decrypted);
+    ssh2_zero_free(session, der, der_len);
 
-    return result;
+    *ec_ctx = SSH2_ALLOC(session, sizeof(ssh2_ecdsa_ctx));
+    if(!*ec_ctx) {
+        BCryptDestroyKey(key_handle);
+        return ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                        "Unable to allocate memory for ECDSA key");
+    }
+
+    (*ec_ctx)->curve = curve;
+    (*ec_ctx)->handle = key_handle;
+    return 0;
 }
 
 /*
@@ -2571,13 +2972,13 @@ int ssh2_ecdsa_sign(IN ssh2_ecdsa_ctx *ec_ctx,
                                cng_signature,
                                cng_signature_len / 2) &&
        ssh2_store_bignum_bytes(&signature_ptr,
-                               cng_signature + (cng_signature_len / 2),
-                               cng_signature_len / 2)) {
+                                  cng_signature + (cng_signature_len / 2),
+                                  cng_signature_len / 2)) {
         *signature_len = signature_ptr - *signature;
     }
     else {
         ssh2_deb((session, LIBSSH2_ERROR_STORE_OVERFLOW,
-                  "Write operation exceeded buffer size."));
+                 "Write operation exceeded buffer size."));
         result = LIBSSH2_ERROR_STORE_OVERFLOW;
         goto cleanup;
     }
@@ -2591,7 +2992,7 @@ cleanup:
     if(cng_signature)
         SSH2_FREE(session, cng_signature);
     if(hash_buffer)
-        SSH2_FREE(session, hash_buffer);
+        ssh2_zero_free(session, hash_buffer, hash_len);
 
     return result;
 }
@@ -2725,23 +3126,124 @@ cleanup:
 }
 #endif /* LIBSSH2_RSA || LIBSSH2_DSA */
 
+#if LIBSSH2_ECDSA || LIBSSH2_RSA
+static int wcng_key_from_openssh(LIBSSH2_SESSION *session,
+                                 void **key_ctx,
+                                 const char *want_method,
+                                 char **method,
+                                 unsigned char **pubkeydata,
+                                 size_t *pubkeydata_len,
+                                 const char *privkeyfile,
+                                 const char *privkeyblob,
+                                 size_t privkeyblob_len,
+                                 const char *passphrase)
+{
+    int rc;
+    char *buf = NULL;
+    size_t buf_len = 0;
+    struct string_buf *decrypted = NULL;
+#if LIBSSH2_ECDSA
+    ssh2_curve_type curve;
+#endif
+
+    if(key_ctx)
+        *key_ctx = NULL;
+
+    if(!session)
+        return LIBSSH2_ERROR_BAD_USE;
+
+    if(want_method && strlen(want_method) < 7)
+        return ssh2_err(session, LIBSSH2_ERROR_PROTO, "type is invalid");
+
+    rc = ssh2_openssh_pem_parse(session, privkeyfile, privkeyblob,
+                                privkeyblob_len, passphrase, &decrypted);
+    if(rc)
+        return rc;
+
+    /* We have a new key file, now try and parse it using supported types */
+    rc = ssh2_get_chars(decrypted, &buf, &buf_len);
+    if(rc || !buf) {
+        rc = ssh2_err(session, LIBSSH2_ERROR_PROTO,
+                    "Public key type in decrypted key data not found");
+        goto cleanup;
+    }
+
+    rc = LIBSSH2_ERROR_FILE;
+
+    /* Avoid unused variable warnings when all branches below are disabled */
+    (void)method;
+    (void)pubkeydata;
+    (void)pubkeydata_len;
+
+#if LIBSSH2_ECDSA
+    if(ssh2_pem_ecdsa_curve_type_from_name(buf, buf_len, &curve) == 0 &&
+        (!want_method || !strcmp("ssh-ecdsa", want_method)))
+        rc = wcng_ecdsa_openssh_priv_to_pubkey(session, curve, decrypted,
+                                                method, pubkeydata,
+                                                pubkeydata_len,
+                                                (ssh2_ecdsa_ctx **)key_ctx);
+#endif
+#if LIBSSH2_RSA
+    if(SSH2_IS_LITERAL(buf, buf_len, "ssh-rsa") &&
+        (!want_method || !strcmp("ssh-rsa", want_method)))
+        rc = wcng_rsa_openssh_priv_to_pubkey(session, decrypted,
+                method,
+                pubkeydata, pubkeydata_len,
+                (ssh2_rsa_ctx **)key_ctx);
+#endif
+
+    if(rc == LIBSSH2_ERROR_FILE)
+        rc = ssh2_err(session, LIBSSH2_ERROR_FILE,
+                      "Unable to extract public key from private key: "
+                      "invalid/unrecognized private key format");
+
+cleanup:
+    if(decrypted)
+        ssh2_string_buf_free(session, decrypted);
+
+    return rc;
+}
+#endif /* LIBSSH2_ECDSA || LIBSSH2_RSA */
+
 int ssh2_pub_privkey(LIBSSH2_SESSION *session, char **method,
                      unsigned char **pubkeydata, size_t *pubkeydata_len,
                      const char *privkeyfile,
                      const char *privkeyblob, size_t privkeyblob_len,
                      const char *passphrase)
 {
+    int rc;
 #if LIBSSH2_RSA || LIBSSH2_DSA
-    unsigned char *pbEncoded;
-    size_t cbEncoded;
+    unsigned char *pbEncoded = NULL;
+    size_t cbEncoded = 0;
+#endif
 
-    if(wcng_load_priv(session,
-                      privkeyfile, privkeyblob, privkeyblob_len, passphrase,
-                      &pbEncoded, &cbEncoded, 1, 1))
+#if LIBSSH2_ECDSA || LIBSSH2_RSA
+    /* Try OpenSSH format */
+    rc = wcng_key_from_openssh(session, NULL, NULL, method, pubkeydata,
+                               pubkeydata_len, privkeyfile, privkeyblob,
+                               privkeyblob_len, passphrase);
+    if(rc == 0 || rc == LIBSSH2_ERROR_DECRYPT
+       || rc == LIBSSH2_ERROR_KEYFILE_AUTH_FAILED)
+        return rc;
+
+#if LIBSSH2_ECDSA
+    /* Try legacy SEC1 PEM EC format */
+    rc = wcng_ecdsa_pem_to_pubkey(session, method, pubkeydata, pubkeydata_len,
+                                  privkeyfile, privkeyblob, privkeyblob_len,
+                                  passphrase);
+    if(rc == 0 || rc == LIBSSH2_ERROR_DECRYPT
+        || rc == LIBSSH2_ERROR_KEYFILE_AUTH_FAILED)
+        return rc;
+#endif
+#endif
+
+#if LIBSSH2_RSA || LIBSSH2_DSA
+    /* Fall back to legacy PEM RSA / DSA */
+    if(wcng_load_priv(session, privkeyfile, privkeyblob, privkeyblob_len,
+                      passphrase, &pbEncoded, &cbEncoded, 1, 1))
         return -1;
 
-    return wcng_pub_priv_parse(session, method,
-                               pubkeydata, pubkeydata_len,
+    return wcng_pub_priv_parse(session, method, pubkeydata, pubkeydata_len,
                                pbEncoded, cbEncoded);
 #else
     (void)session;
@@ -2752,9 +3254,6 @@ int ssh2_pub_privkey(LIBSSH2_SESSION *session, char **method,
     (void)privkeyblob;
     (void)privkeyblob_len;
     (void)passphrase;
-
-    /* FIXME: add ECDSA support */
-
     return -1;
 #endif
 }
@@ -2833,7 +3332,7 @@ int ssh2_cipher_init(ssh2_cipher_ctx *ctx, SSH2_CIPHER_T(algo),
             pbCtr = pbIVCopy;
             dwCtrLength = dwBlockLength;
         }
-        else if(algo.useIV) {
+            else if(algo.useIV) {
             pbIV = pbIVCopy;
             dwIV = dwBlockLength;
         }
@@ -2918,15 +3417,15 @@ int ssh2_cipher_crypt(ssh2_cipher_ctx *ctx, SSH2_CIPHER_T(algo),
                                     ctx->pbIV, ctx->dwIV,
                                     pbOutput, cbOutput, &cbOutput, 0);
 
-            if(BCRYPT_SUCCESS(ret)) {
-                if(algo.ctrMode) {
-                    /* CTR mode intentionally XORs in place:
-                       block = block XOR pbOutput. */
-                    wcng_xor_data(block, block, pbOutput, blocksize);
-                    wcng_aes_ctr_increment(ctx->pbCtr, ctx->dwCtrLength);
-                }
-                else
-                    memcpy(block, pbOutput, cbOutput);
+        if(BCRYPT_SUCCESS(ret)) {
+            if(algo.ctrMode) {
+                /* CTR mode intentionally XORs in place:
+                block = block XOR pbOutput. */
+                wcng_xor_data(block, block, pbOutput, blocksize);
+                wcng_aes_ctr_increment(ctx->pbCtr, ctx->dwCtrLength);
+            }
+            else
+                memcpy(block, pbOutput, cbOutput);
             }
 
             wcng_zero_free(pbOutput, cbOutput);
@@ -2977,7 +3476,7 @@ void ssh2_dh_dtor(ssh2_dh_ctx *dhctx)
     }
     if(dhctx->dh_params) {
         /* Since public dh_params are shared in clear text,
-         * we do not need to securely zero them out here */
+        * we do not need to securely zero them out here */
         free(dhctx->dh_params);
         dhctx->dh_params = NULL;
     }
@@ -3011,9 +3510,9 @@ int ssh2_dh_key_pair(ssh2_dh_ctx *dhctx, ssh2_bn *pub, const ssh2_bn *g,
         ULONG dh_params_len;
         int status;
         /* The DH provider requires keys to be multiples of 64 bits. Since
-         * group_order can be values like 257, we round down to the nearest
-         * multiple of 8 bytes (64 bits / 8) to meet this requirement for key
-         * exchange success. */
+        * group_order can be values like 257, we round down to the nearest
+        * multiple of 8 bytes (64 bits / 8) to meet this requirement for key
+        * exchange success. */
         size_t group_order_round = wcng_round_down(group_order, 8);
         ULONG key_length_bytes = (ULONG)max(group_order_round,
                                             max(g->length, p->length));
@@ -3021,10 +3520,10 @@ int ssh2_dh_key_pair(ssh2_dh_ctx *dhctx, ssh2_bn *pub, const ssh2_bn *g,
         LPCWSTR key_type;
 
         /* Prepare a key pair; pass the in the bit length of the key,
-         * but the key is not ready for consumption until it is finalized. */
+        * but the key is not ready for consumption until it is finalized. */
         status = BCryptGenerateKeyPair(ssh2_wcng.hAlgDH,
-                                       &dhctx->dh_handle,
-                                       key_length_bytes * 8, 0);
+                                        &dhctx->dh_handle,
+                                        key_length_bytes * 8, 0);
         if(!BCRYPT_SUCCESS(status))
             return -1;
 
@@ -3034,7 +3533,7 @@ int ssh2_dh_key_pair(ssh2_dh_ctx *dhctx, ssh2_bn *pub, const ssh2_bn *g,
             return -1;
 
         /* Populate DH parameters blob; after the header follows the `p`
-         * value and the `g` value. */
+        * value and the `g` value. */
         dh_params->cbLength = dh_params_len;
         dh_params->dwMagic = BCRYPT_DH_PARAMETERS_MAGIC;
         dh_params->cbKeyLength = key_length_bytes;
@@ -3069,13 +3568,13 @@ int ssh2_dh_key_pair(ssh2_dh_ctx *dhctx, ssh2_bn *pub, const ssh2_bn *g,
         key_length_bytes = 0;
         if(hasAlgDHwithKDF == 1)
             /* Now we need to extract the public portion of the key so that we
-             * set it in the `pub` bignum to satisfy our caller.
-             * First measure up the size of the required buffer. */
+            * set it in the `pub` bignum to satisfy our caller.
+            * First measure up the size of the required buffer. */
             key_type = BCRYPT_DH_PUBLIC_BLOB;
         else
             /* We also need to extract the private portion of the key to
-             * set it in the `*dhctx' bignum if the raw KDF is not supported.
-             * First measure up the size of the required buffer. */
+            * set it in the `*dhctx' bignum if the raw KDF is not supported.
+            * First measure up the size of the required buffer. */
             key_type = BCRYPT_DH_PRIVATE_BLOB;
 
         status = BCryptExportKey(dhctx->dh_handle, NULL, key_type,
@@ -3137,13 +3636,13 @@ int ssh2_dh_key_pair(ssh2_dh_ctx *dhctx, ssh2_bn *pub, const ssh2_bn *g,
 
             /* Copy the private key data into the dhctx bignum data buffer */
             memcpy(dhctx->dh_privbn->bignum, (unsigned char *)dh_key_blob +
-                                             sizeof(*dh_key_blob) +
-                                             3 * dh_key_blob->cbKey,
-                   dh_key_blob->cbKey);
+                                            sizeof(*dh_key_blob) +
+                                            3 * dh_key_blob->cbKey,
+                    dh_key_blob->cbKey);
 
             /* Make sure the private key is an odd number, because only
-             * odd primes can be used with the RSA-based fallback while
-             * DH itself does not seem to care about it being odd or not. */
+            * odd primes can be used with the RSA-based fallback while
+            * DH itself does not seem to care about it being odd or not. */
             if(!(dhctx->dh_privbn->bignum[dhctx->dh_privbn->length - 1] % 2)) {
                 wcng_zero_free(dh_key_blob, key_length_bytes);
                 /* discard everything first, then try again */
@@ -3213,7 +3712,7 @@ int ssh2_dh_validate(const ssh2_bn *f, const ssh2_bn *p)
     memcpy(pm1, pb, plen);
     for(i = plen; i-- > 0;) {
         if(pm1[i]--)  /* subtract one with borrow, big-endian */
-            break;
+        break;
     }
     q = pm1;
     pm1len = plen;
@@ -3267,8 +3766,8 @@ int ssh2_dh_secret(ssh2_dh_ctx *dhctx, ssh2_bn *secret,
 
         {
             /* Populate a BCRYPT_DH_KEY_BLOB; after the header follows the
-             * Modulus, Generator and Public data. Those components must have
-             * equal size in this representation. */
+            * Modulus, Generator and Public data. Those components must have
+            * equal size in this representation. */
             unsigned char *dest;
             unsigned char *src;
 
