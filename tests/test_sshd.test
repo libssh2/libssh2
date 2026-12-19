@@ -60,6 +60,7 @@ echo "# sshd executable: '${SSHD}' (${ver})"
 cakeys="${d}/openssh_server/ca_user_keys.pub"
 
 logfsrv="$(mktemp)"; readonly logfsrv
+pidfile="$(mktemp)"
 logfcli="$(mktemp)"; readonly logfcli
 
 echo "# sshd log: '${logfsrv}'"
@@ -86,7 +87,7 @@ chmod go-rwx \
   -h "${d}/openssh_server/ssh_host_ecdsa_key" \
   -h "${d}/openssh_server/ssh_host_ed25519_key" \
   -h "${d}/openssh_server/ssh_host_mldsa44-ed25519_key" \
-  -o 'PidFile sshd.pid' \
+  -o "PidFile ${pidfile}" \
   -o "AuthorizedKeysFile ${PUBKEY} ${d}/openssh_server/authorized_keys" \
   -o "TrustedUserCAKeys ${cakeys}" \
   -o "HostCertificate ${d}/openssh_server/ssh_host_rsa_key-cert.pub" \
@@ -99,7 +100,12 @@ chmod go-rwx \
   ${SSHD_FLAGS} &
 sshdpid=$!
 
-trap 'kill "${sshdpid}"; echo "# signal killing sshd"; exit 1;' EXIT HUP INT TERM
+trap '
+  rm -f "${pidfile}"
+  kill "${sshdpid}" 2>/dev/null || :
+  echo "# signal killing sshd"
+  exit 1
+' EXIT HUP INT TERM
 
 : "started sshd (${sshdpid})"
 
