@@ -60,6 +60,7 @@ echo "# sshd executable: '${SSHD}' (${ver})"
 cakeys="${d}/openssh_server/ca_user_keys.pub"
 
 logfsrv="$(mktemp)"; readonly logfsrv
+pidfile="$(mktemp)"
 logfcli="$(mktemp)"; readonly logfcli
 
 echo "# sshd log: '${logfsrv}'"
@@ -78,13 +79,14 @@ chmod go-rwx \
 # shellcheck disable=SC2086
 "${SSHD}" \
   -f "${SSHD_FIXTURE_CONFIG:-${d}/openssh_server/sshd_config}" \
-  -o 'Port 4711' \
+  -o "Port ${OPENSSH_SERVER_PORT:-4711}" \
   -o 'StrictModes no' \
   -h "${d}/openssh_server/ssh_host_rsa_key" \
   -h "${d}/openssh_server/ssh_host_ecdsa_key" \
   -h "${d}/openssh_server/ssh_host_ed25519_key" \
   -h "${d}/openssh_server/ssh_host_mldsa44-ed25519_key" \
-  -o 'PidFile sshd.pid' \
+  -o 'ListenAddress 127.0.0.1' \
+  -o "PidFile ${pidfile}" \
   -o "AuthorizedKeysFile ${PUBKEY} ${d}/openssh_server/authorized_keys" \
   -o "TrustedUserCAKeys ${cakeys}" \
   -o "HostCertificate ${d}/openssh_server/ssh_host_rsa_key-cert.pub" \
@@ -97,9 +99,25 @@ chmod go-rwx \
   ${SSHD_FLAGS} &
 sshdpid=$!
 
-trap 'kill "${sshdpid}"; echo "# signal killing sshd"; exit 1;' EXIT HUP INT TERM
+trap '
+  rm -f "${pidfile}"
+  kill "${sshdpid}" 2>/dev/null || :
+  echo "# signal killing sshd"
+  exit 1
+' EXIT HUP INT TERM
 
-: "started sshd (${sshdpid})"
+# Wait for sshd to bind the port and write its PID.
+for _ in {1..50}; do
+  [[ -s "${pidfile}" ]] && break
+  kill -0 "${sshdpid}" 2>/dev/null || break
+  sleep 0.1
+done
+
+server_pid=$(<"${pidfile}")
+if [[ "${server_pid}" != "${sshdpid}" ]]; then
+  echo "# sshd failed to start on 127.0.0.1:${OPENSSH_SERVER_PORT:-4711}"
+  exit 1
+fi
 
 SSH="$(command -v "${SSH:-ssh}" || true)"
 if [ -n "${SSH}" ]; then
@@ -125,7 +143,7 @@ if [ -n "${SSH}" ]; then
       -o 'UserKnownHostsFile /dev/null' \
       -o 'ConnectTimeout 3' \
       -i "${PRIVKEY}" \
-      -p 4711 ${SSH_FLAGS:-} localhost exit 2>>"${logfcli}"; do
+      -p "${OPENSSH_SERVER_PORT:-4711}" ${SSH_FLAGS:-} 127.0.0.1 exit 2>>"${logfcli}"; do
     ((count++))
     if [[ "${count}" -gt 8 ]]; then
       echo '# giving up waiting for sshd. Tests are expected to fail.'
