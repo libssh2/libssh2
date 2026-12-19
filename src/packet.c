@@ -44,6 +44,24 @@
 #include "packet.h"
 
 /*
+ * Release a channel allocated for an incoming channel open that was never
+ * handed over to the session or to a listener queue. Until the open
+ * confirmation has been sent the per-packet open state is the only owner of
+ * it, so an abandoned open has to give it back here.
+ */
+static void packet_open_channel_free(LIBSSH2_SESSION *session,
+                                     LIBSSH2_CHANNEL **channel)
+{
+    if(!*channel)
+        return;
+
+    if((*channel)->channel_type)
+        SSH2_FREE(session, (*channel)->channel_type);
+
+    SSH2_SAFEFREE(session, *channel);
+}
+
+/*
  * Queue a connection request for a listener
  */
 static SSH2_INLINE int packet_queue_listener(
@@ -158,7 +176,8 @@ static SSH2_INLINE int packet_queue_listener(
                         ssh2_err(session, LIBSSH2_ERROR_ALLOC,
                                  "Unable to allocate a channel for "
                                  "new connection");
-                        SSH2_FREE(session, channel);
+                        packet_open_channel_free(session,
+                                                 &listen_state->channel);
                         failure_code = SSH_OPEN_RESOURCE_SHORTAGE;
                         listen_state->state = ssh2_NB_state_sent;
                         break;
@@ -206,6 +225,8 @@ static SSH2_INLINE int packet_queue_listener(
                     if(rc == LIBSSH2_ERROR_EAGAIN)
                         return rc;
                     else if(rc) {
+                        packet_open_channel_free(session,
+                                                 &listen_state->channel);
                         listen_state->state = ssh2_NB_state_idle;
                         return ssh2_err(session, rc,
                                         "Unable to send channel "
@@ -217,6 +238,7 @@ static SSH2_INLINE int packet_queue_listener(
                         ssh2_list_add(&listn->queue,
                                       &listen_state->channel->node);
                         listn->queue_size++;
+                        listen_state->channel = NULL;
                     }
 
                     listen_state->state = ssh2_NB_state_idle;
@@ -231,6 +253,8 @@ static SSH2_INLINE int packet_queue_listener(
     }
 
     /* We are not listening to you */
+    packet_open_channel_free(session, &listen_state->channel);
+
     p = listen_state->packet;
     *(p++) = SSH_MSG_CHANNEL_OPEN_FAILURE;
     ssh2_store_u32(&p, listen_state->sender_channel);
@@ -356,7 +380,7 @@ static SSH2_INLINE int packet_x11_open(
             if(!channel->channel_type) {
                 ssh2_err(session, LIBSSH2_ERROR_ALLOC,
                          "allocate a channel for new connection");
-                SSH2_FREE(session, channel);
+                packet_open_channel_free(session, &x11open_state->channel);
                 failure_code = SSH_OPEN_RESOURCE_SHORTAGE;
                 goto x11_exit;
             }
@@ -400,6 +424,7 @@ static SSH2_INLINE int packet_x11_open(
                 return rc;
             else if(rc) {
                 SSH2_SAFEFREE(session, x11open_state->shost);
+                packet_open_channel_free(session, &x11open_state->channel);
                 x11open_state->state = ssh2_NB_state_idle;
                 return ssh2_err(session, LIBSSH2_ERROR_SOCKET_SEND,
                                 "Unable to send channel open confirmation");
@@ -407,6 +432,7 @@ static SSH2_INLINE int packet_x11_open(
 
             /* Link the channel into the session */
             ssh2_list_add(&session->channels, &channel->node);
+            x11open_state->channel = NULL;
 
             /*
              * Pass control to the callback, they may turn right around and
@@ -425,6 +451,7 @@ static SSH2_INLINE int packet_x11_open(
     /* fall-through */
 x11_exit:
     SSH2_SAFEFREE(session, x11open_state->shost);
+    packet_open_channel_free(session, &x11open_state->channel);
 
     p = x11open_state->packet;
     *(p++) = SSH_MSG_CHANNEL_OPEN_FAILURE;
@@ -516,7 +543,8 @@ static SSH2_INLINE int packet_authagent_open(
             if(!channel->channel_type) {
                 ssh2_err(session, LIBSSH2_ERROR_ALLOC,
                          "allocate a channel for new connection");
-                SSH2_FREE(session, channel);
+                packet_open_channel_free(session,
+                                         &authagent_state->channel);
                 failure_code = SSH_OPEN_RESOURCE_SHORTAGE;
                 goto authagent_exit;
             }
@@ -560,6 +588,8 @@ static SSH2_INLINE int packet_authagent_open(
             if(rc == LIBSSH2_ERROR_EAGAIN)
                 return rc;
             else if(rc) {
+                packet_open_channel_free(session,
+                                         &authagent_state->channel);
                 authagent_state->state = ssh2_NB_state_idle;
                 return ssh2_err(session, LIBSSH2_ERROR_SOCKET_SEND,
                                 "Unable to send channel open confirmation");
@@ -567,6 +597,7 @@ static SSH2_INLINE int packet_authagent_open(
 
             /* Link the channel into the session */
             ssh2_list_add(&session->channels, &channel->node);
+            authagent_state->channel = NULL;
 
             /* mess with stuff so we do not keep reading the same packet
                over and over */
@@ -587,6 +618,8 @@ static SSH2_INLINE int packet_authagent_open(
 
     /* fall-through */
 authagent_exit:
+    packet_open_channel_free(session, &authagent_state->channel);
+
     p = authagent_state->packet;
     *(p++) = SSH_MSG_CHANNEL_OPEN_FAILURE;
     ssh2_store_u32(&p, authagent_state->sender_channel);
@@ -604,6 +637,24 @@ authagent_exit:
     }
     authagent_state->state = ssh2_NB_state_idle;
     return 0;
+}
+
+/*
+ * Release what a pending incoming channel open still owns. Called from
+ * session teardown: an open that is waiting to send its confirmation keeps
+ * its new channel (and, for x11, the originator host name) in the per-packet
+ * open state, which nothing else frees. The listener host/shost fields point
+ * into the received packet and are not owned here.
+ */
+void ssh2_packet_open_state_free(LIBSSH2_SESSION *session)
+{
+    packet_open_channel_free(session, &session->packAdd_Qlstn_state.channel);
+    packet_open_channel_free(session, &session->packAdd_x11open_state.channel);
+    packet_open_channel_free(session,
+                             &session->packAdd_authagent_state.channel);
+
+    if(session->packAdd_x11open_state.shost)
+        SSH2_SAFEFREE(session, session->packAdd_x11open_state.shost);
 }
 
 /*

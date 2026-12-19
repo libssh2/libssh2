@@ -54,5 +54,6 @@ int ssh2_packet_requirev(LIBSSH2_SESSION *session,
 int ssh2_packet_burn(LIBSSH2_SESSION *session, ssh2_NB_states *state);
 int ssh2_packet_add(LIBSSH2_SESSION *session, unsigned char *data,
                     size_t datalen, int macstate, uint32_t seq);
+void ssh2_packet_open_state_free(LIBSSH2_SESSION *session);
 
 #endif /* LIBSSH2_PACKET_H */
