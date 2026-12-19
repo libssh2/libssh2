@@ -107,7 +107,19 @@ trap '
   exit 1
 ' EXIT HUP INT TERM
 
-: "started sshd (${sshdpid})"
+# Wait for sshd to bind the port and write its PID.
+attempts=50
+while [ "${attempts}" -gt 0 ] && [ ! -s "${pidfile}" ]; do
+  kill -0 "${sshdpid}" 2>/dev/null || break
+  sleep 0.1
+  attempts=$((attempts - 1))
+done
+
+if ! IFS= read -r server_pid < "${pidfile}" ||
+   [ "${server_pid}" != "${sshdpid}" ]; then
+  echo "# sshd failed to start on 127.0.0.1:${OPENSSH_SERVER_PORT:-4711}"
+  exit 1
+fi
 
 SSH="$(command -v "${SSH:-ssh}" || true)"
 if [ -n "${SSH}" ]; then
