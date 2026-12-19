@@ -1364,6 +1364,7 @@ static int wcng_rsa_openssh_priv_to_pubkey(LIBSSH2_SESSION *session,
     int rc = 0;
     size_t nlen, elen, dlen, plen, qlen, coefflen, commentlen;
     unsigned char *n, *e, *d, *p, *q, *coeff, *comment;
+    const unsigned char* cn, * ce, * cp, * cq;
     BCRYPT_RSAKEY_BLOB *rsakey = NULL;
     BCRYPT_KEY_HANDLE hKey = NULL;
     size_t keylen;
@@ -1395,10 +1396,14 @@ static int wcng_rsa_openssh_priv_to_pubkey(LIBSSH2_SESSION *session,
 
     (void)ssh2_get_string(decrypted, &comment, &commentlen);
 
-    wcng_strip_leading_zeros(&n, &nlen);
-    wcng_strip_leading_zeros(&e, &elen);
-    wcng_strip_leading_zeros(&p, &plen);
-    wcng_strip_leading_zeros(&q, &qlen);
+    cn = n;
+    ce = e;
+    cp = p;
+    cq = q;
+    wcng_strip_leading_zeros(&cn, &nlen);
+    wcng_strip_leading_zeros(&ce, &elen);
+    wcng_strip_leading_zeros(&cp, &plen);
+    wcng_strip_leading_zeros(&cq, &qlen);
 
     if(nlen == 0 || elen == 0 || plen == 0 || qlen == 0)
         return ssh2_err(session, LIBSSH2_ERROR_PROTO, "RSA empty parameter");
@@ -3049,8 +3054,8 @@ static int wcng_pub_priv_parse(LIBSSH2_SESSION *session, char **method,
         memcpy(method_buf, method_name, sizeof(method_name));
 
         if(rcbDecoded[2] > (32 * 1024) ||
-            rcbDecoded[1] > (32 * 1024))
-        goto cleanup;
+           rcbDecoded[1] > (32 * 1024))
+            goto cleanup;
 
         keylen = 4 + (DWORD)sizeof(method_name) - 1 +
                  4 + rcbDecoded[2] +
