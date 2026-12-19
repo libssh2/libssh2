@@ -183,9 +183,19 @@ static HWND pageant_find_window(void)
 #endif
     if(!proc)
         return NULL;
-    /* copy rather than cast, function pointer casts trip
-       -Wcast-function-type-strict */
-    memcpy(&fn, &proc, sizeof(fn));
+#if defined(__clang__) && __clang_major__ >= 16
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wcast-function-type-strict"
+#elif defined(__GNUC__) && __GNUC__ >= 8
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wcast-function-type"
+#endif
+    fn = (pageant_findwindow_fn)proc;
+#if defined(__clang__) && __clang_major__ >= 16
+#pragma clang diagnostic pop
+#elif defined(__GNUC__) && __GNUC__ >= 8
+#pragma GCC diagnostic pop
+#endif
     return fn(TEXT("Pageant"), TEXT("Pageant"));
 }
 
@@ -200,7 +210,19 @@ static LRESULT pageant_send_message(HWND hwnd, UINT msg, WPARAM wparam,
 #endif
     if(!proc)
         return 0;
-    memcpy(&fn, &proc, sizeof(fn));
+#if defined(__clang__) && __clang_major__ >= 16
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wcast-function-type-strict"
+#elif defined(__GNUC__) && __GNUC__ >= 8
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wcast-function-type"
+#endif
+    fn = (pageant_sendmessage_fn)proc;
+#if defined(__clang__) && __clang_major__ >= 16
+#pragma clang diagnostic pop
+#elif defined(__GNUC__) && __GNUC__ >= 8
+#pragma GCC diagnostic pop
+#endif
     return fn(hwnd, msg, wparam, lparam);
 }
 
