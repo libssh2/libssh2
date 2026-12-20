@@ -257,8 +257,8 @@ static int wcng_bn_mod_exp(ssh2_bn *r, const ssh2_bn *a, const ssh2_bn *p,
                                         BCRYPT_PAD_NONE);
                     wcng_zero_free(bignum, length);
                     if(BCRYPT_SUCCESS(ret) &&
-                        (!offset || wcng_bn_resize(r, offset)))
-                    ret = (NTSTATUS)STATUS_NO_MEMORY;
+                       (!offset || wcng_bn_resize(r, offset)))
+                        ret = (NTSTATUS)STATUS_NO_MEMORY;
                 }
                 else
                     ret = (NTSTATUS)STATUS_NO_MEMORY;
@@ -596,18 +596,18 @@ void ssh2_crypto_init(void)
         BCRYPT_ALG_HANDLE alg_handle_ecdh;
 
         ret = BCryptOpenAlgorithmProvider(
-                &alg_handle_ecdsa,
-                wcng_ecdsa_algs[curve].provider[WCNG_ECC_KEYTYPE_ECDSA],
-                NULL,
-                0);
+            &alg_handle_ecdsa,
+            wcng_ecdsa_algs[curve].provider[WCNG_ECC_KEYTYPE_ECDSA],
+            NULL,
+            0);
         if(BCRYPT_SUCCESS(ret))
             ssh2_wcng.hAlgECDSA[curve] = alg_handle_ecdsa;
 
         ret = BCryptOpenAlgorithmProvider(
-                &alg_handle_ecdh,
-                wcng_ecdsa_algs[curve].provider[WCNG_ECC_KEYTYPE_ECDH],
-                NULL,
-                0);
+            &alg_handle_ecdh,
+            wcng_ecdsa_algs[curve].provider[WCNG_ECC_KEYTYPE_ECDH],
+            NULL,
+            0);
         if(BCRYPT_SUCCESS(ret))
             ssh2_wcng.hAlgECDH[curve] = alg_handle_ecdh;
     }
@@ -1184,50 +1184,50 @@ int ssh2_rsa_new(ssh2_rsa_ctx **rsa, LIBSSH2_SESSION *session,
 
         if(plen < p1len)
             memcpy((unsigned char *)rsakey + offset + p1len - plen,
-                    pdata, plen);
+                   pdata, plen);
         else
             memcpy((unsigned char *)rsakey + offset,
-                    pdata + plen - p1len, p1len);
+                   pdata + plen - p1len, p1len);
         offset += p1len;
 
         if(qlen < p2len)
             memcpy((unsigned char *)rsakey + offset + p2len - qlen,
-                qdata, qlen);
+                   qdata, qlen);
         else
             memcpy((unsigned char *)rsakey + offset,
-                    qdata + qlen - p2len, p2len);
+                   qdata + qlen - p2len, p2len);
         offset += p2len;
 
         if(e1len < p1len)
             memcpy((unsigned char *)rsakey + offset + p1len - e1len,
-                    e1data, e1len);
+                   e1data, e1len);
         else
             memcpy((unsigned char *)rsakey + offset,
-                    e1data + e1len - p1len, p1len);
+                   e1data + e1len - p1len, p1len);
         offset += p1len;
 
         if(e2len < p2len)
             memcpy((unsigned char *)rsakey + offset + p2len - e2len,
-                    e2data, e2len);
+                   e2data, e2len);
         else
             memcpy((unsigned char *)rsakey + offset,
-                    e2data + e2len - p2len, p2len);
+                   e2data + e2len - p2len, p2len);
         offset += p2len;
 
         if(coefflen < p1len)
             memcpy((unsigned char *)rsakey + offset + p1len - coefflen,
-                    coeffdata, coefflen);
+                   coeffdata, coefflen);
         else
             memcpy((unsigned char *)rsakey + offset,
-                        coeffdata + coefflen - p1len, p1len);
+                   coeffdata + coefflen - p1len, p1len);
         offset += p1len;
 
         if(dlen < mlen)
             memcpy((unsigned char *)rsakey + offset + mlen - dlen,
-                    ddata, dlen);
+                   ddata, dlen);
         else
             memcpy((unsigned char *)rsakey + offset,
-                    ddata + dlen - mlen, mlen);
+                   ddata + dlen - mlen, mlen);
 
         lpszBlobType = BCRYPT_RSAFULLPRIVATE_BLOB;
         rsakey->Magic = BCRYPT_RSAFULLPRIVATE_MAGIC;
@@ -1558,7 +1558,7 @@ static int wcng_rsa_sha_sign(ssh2_rsa_ctx *rsa, LIBSSH2_SESSION *session,
         paddingInfo.pszAlgId = BCRYPT_SHA512_ALGORITHM;
     else {
         ssh2_err(session, LIBSSH2_ERROR_PROTO,
-                "Unsupported hash digest length");
+                 "Unsupported hash digest length");
         return -1;
     }
 
@@ -1576,8 +1576,8 @@ static int wcng_rsa_sha_sign(ssh2_rsa_ctx *rsa, LIBSSH2_SESSION *session,
         sig = SSH2_ALLOC(session, siglen);
         if(sig) {
             ret = BCryptSignHash(rsa->hKey, &paddingInfo,
-                                    data, datalen, sig, siglen,
-                                    &cbData, BCRYPT_PAD_PKCS1);
+                                 data, datalen, sig, siglen,
+                                 &cbData, BCRYPT_PAD_PKCS1);
             if(BCRYPT_SUCCESS(ret)) {
                 *signature_len = siglen;
                 *signature = sig;
@@ -1646,7 +1646,7 @@ int ssh2_dsa_new(ssh2_dsa_ctx **dsa, LIBSSH2_SESSION *session,
     int ret;
 
     length = max(max(wcng_bn_size(pdata, plen),
-                 wcng_bn_size(gdata, glen)),
+                     wcng_bn_size(gdata, glen)),
                  wcng_bn_size(ydata, ylen));
     offset = sizeof(BCRYPT_DSA_KEY_BLOB);
     keylen = offset + length * 3;
@@ -1672,26 +1672,26 @@ int ssh2_dsa_new(ssh2_dsa_ctx **dsa, LIBSSH2_SESSION *session,
 
     if(plen < length)
         memcpy((unsigned char *)dsakey + offset + length - plen,
-                pdata, plen);
+               pdata, plen);
     else
         memcpy((unsigned char *)dsakey + offset,
-                pdata + plen - length, length);
+               pdata + plen - length, length);
     offset += length;
 
     if(glen < length)
         memcpy((unsigned char *)dsakey + offset + length - glen,
-                gdata, glen);
+               gdata, glen);
     else
         memcpy((unsigned char *)dsakey + offset,
-                gdata + glen - length, length);
+               gdata + glen - length, length);
     offset += length;
 
     if(ylen < length)
         memcpy((unsigned char *)dsakey + offset + length - ylen,
-                ydata, ylen);
+               ydata, ylen);
     else
         memcpy((unsigned char *)dsakey + offset,
-                ydata + ylen - length, length);
+               ydata + ylen - length, length);
 
     if(xdata && xlen > 0) {
         offset += length;
@@ -1813,16 +1813,16 @@ int ssh2_dsa_sha1_sign(ssh2_dsa_ctx *dsa, LIBSSH2_SESSION *session,
         siglen = cbData;
         if(siglen == 40) {
             sig = SSH2_ALLOC(session, siglen);
-        if(sig) {
-            ret = BCryptSignHash(dsa->hKey, NULL, data, datalen,
-                                sig, siglen, &cbData, 0);
-            if(BCRYPT_SUCCESS(ret))
-                memcpy(signature, sig, siglen);
+            if(sig) {
+                ret = BCryptSignHash(dsa->hKey, NULL, data, datalen,
+                                     sig, siglen, &cbData, 0);
+                if(BCRYPT_SUCCESS(ret))
+                    memcpy(signature, sig, siglen);
 
-            ssh2_zero_free(session, sig, siglen);
-        }
-        else
-            ret = (NTSTATUS)STATUS_NO_MEMORY;
+                ssh2_zero_free(session, sig, siglen);
+            }
+            else
+                ret = (NTSTATUS)STATUS_NO_MEMORY;
         }
         else
             ret = (NTSTATUS)STATUS_INVALID_PARAMETER;
@@ -1872,7 +1872,7 @@ static int wcng_ecdsa_decode_uncompressed_point(
 
     for(curve = 0; curve < SSH2_ARRAYSIZE(wcng_ecdsa_algs); curve++)
         if(wcng_ecdsa_algs[curve].point_length ==
-            (encoded_point_len - 1) / 2) {
+           (encoded_point_len - 1) / 2) {
 
             point->curve = (ssh2_curve_type)curve;
 
@@ -1979,7 +1979,7 @@ static int wcng_publickey_from_point(IN LIBSSH2_SESSION *session,
 
     ecc_blob->cbKey = point->x_len;
     ecc_blob->dwMagic =
-      wcng_ecdsa_algs[point->curve].public_import_magic[keytype];
+        wcng_ecdsa_algs[point->curve].public_import_magic[keytype];
 
     /** Copy x, y */
     memcpy((char *)ecc_blob + sizeof(BCRYPT_ECCKEY_BLOB),
@@ -2810,7 +2810,8 @@ int ssh2_ecdsa_new_priv(OUT ssh2_ecdsa_ctx **ec_ctx,
                         IN LIBSSH2_SESSION *session,
                         IN const char *filename,
                         IN const char *blob, IN size_t blob_len,
-                        IN const char *passphrase) {
+                        IN const char *passphrase)
+{
     int result;
     unsigned char *der = NULL;
     size_t der_len = 0;
@@ -2864,7 +2865,8 @@ int ssh2_ecdsa_new_priv(OUT ssh2_ecdsa_ctx **ec_ctx,
 
     (*ec_ctx)->curve = curve;
     (*ec_ctx)->handle = key_handle;
-    return 0;
+
+    return result;
 }
 
 /*
@@ -2950,13 +2952,13 @@ int ssh2_ecdsa_sign(IN ssh2_ecdsa_ctx *ec_ctx,
                                cng_signature,
                                cng_signature_len / 2) &&
        ssh2_store_bignum_bytes(&signature_ptr,
-                                  cng_signature + (cng_signature_len / 2),
-                                  cng_signature_len / 2)) {
+                               cng_signature + (cng_signature_len / 2),
+                               cng_signature_len / 2)) {
         *signature_len = signature_ptr - *signature;
     }
     else {
         ssh2_deb((session, LIBSSH2_ERROR_STORE_OVERFLOW,
-                 "Write operation exceeded buffer size."));
+                  "Write operation exceeded buffer size."));
         result = LIBSSH2_ERROR_STORE_OVERFLOW;
         goto cleanup;
     }
@@ -3395,15 +3397,15 @@ int ssh2_cipher_crypt(ssh2_cipher_ctx *ctx, SSH2_CIPHER_T(algo),
                                     ctx->pbIV, ctx->dwIV,
                                     pbOutput, cbOutput, &cbOutput, 0);
 
-        if(BCRYPT_SUCCESS(ret)) {
-            if(algo.ctrMode) {
-                /* CTR mode intentionally XORs in place:
-                block = block XOR pbOutput. */
-                wcng_xor_data(block, block, pbOutput, blocksize);
-                wcng_aes_ctr_increment(ctx->pbCtr, ctx->dwCtrLength);
-            }
-            else
-                memcpy(block, pbOutput, cbOutput);
+            if(BCRYPT_SUCCESS(ret)) {
+                if(algo.ctrMode) {
+                    /* CTR mode intentionally XORs in place:
+                       block = block XOR pbOutput. */
+                    wcng_xor_data(block, block, pbOutput, blocksize);
+                    wcng_aes_ctr_increment(ctx->pbCtr, ctx->dwCtrLength);
+                }
+                else
+                    memcpy(block, pbOutput, cbOutput);
             }
 
             wcng_zero_free(pbOutput, cbOutput);
@@ -3454,7 +3456,7 @@ void ssh2_dh_dtor(ssh2_dh_ctx *dhctx)
     }
     if(dhctx->dh_params) {
         /* Since public dh_params are shared in clear text,
-        * we do not need to securely zero them out here */
+         * we do not need to securely zero them out here */
         free(dhctx->dh_params);
         dhctx->dh_params = NULL;
     }
@@ -3488,9 +3490,9 @@ int ssh2_dh_key_pair(ssh2_dh_ctx *dhctx, ssh2_bn *pub, const ssh2_bn *g,
         ULONG dh_params_len;
         int status;
         /* The DH provider requires keys to be multiples of 64 bits. Since
-        * group_order can be values like 257, we round down to the nearest
-        * multiple of 8 bytes (64 bits / 8) to meet this requirement for key
-        * exchange success. */
+         * group_order can be values like 257, we round down to the nearest
+         * multiple of 8 bytes (64 bits / 8) to meet this requirement for key
+         * exchange success. */
         size_t group_order_round = wcng_round_down(group_order, 8);
         ULONG key_length_bytes = (ULONG)max(group_order_round,
                                             max(g->length, p->length));
@@ -3498,10 +3500,10 @@ int ssh2_dh_key_pair(ssh2_dh_ctx *dhctx, ssh2_bn *pub, const ssh2_bn *g,
         LPCWSTR key_type;
 
         /* Prepare a key pair; pass the in the bit length of the key,
-        * but the key is not ready for consumption until it is finalized. */
+         * but the key is not ready for consumption until it is finalized. */
         status = BCryptGenerateKeyPair(ssh2_wcng.hAlgDH,
-                                        &dhctx->dh_handle,
-                                        key_length_bytes * 8, 0);
+                                       &dhctx->dh_handle,
+                                       key_length_bytes * 8, 0);
         if(!BCRYPT_SUCCESS(status))
             return -1;
 
@@ -3511,7 +3513,7 @@ int ssh2_dh_key_pair(ssh2_dh_ctx *dhctx, ssh2_bn *pub, const ssh2_bn *g,
             return -1;
 
         /* Populate DH parameters blob; after the header follows the `p`
-        * value and the `g` value. */
+         * value and the `g` value. */
         dh_params->cbLength = dh_params_len;
         dh_params->dwMagic = BCRYPT_DH_PARAMETERS_MAGIC;
         dh_params->cbKeyLength = key_length_bytes;
@@ -3546,13 +3548,13 @@ int ssh2_dh_key_pair(ssh2_dh_ctx *dhctx, ssh2_bn *pub, const ssh2_bn *g,
         key_length_bytes = 0;
         if(hasAlgDHwithKDF == 1)
             /* Now we need to extract the public portion of the key so that we
-            * set it in the `pub` bignum to satisfy our caller.
-            * First measure up the size of the required buffer. */
+             * set it in the `pub` bignum to satisfy our caller.
+             * First measure up the size of the required buffer. */
             key_type = BCRYPT_DH_PUBLIC_BLOB;
         else
             /* We also need to extract the private portion of the key to
-            * set it in the `*dhctx' bignum if the raw KDF is not supported.
-            * First measure up the size of the required buffer. */
+             * set it in the `*dhctx' bignum if the raw KDF is not supported.
+             * First measure up the size of the required buffer. */
             key_type = BCRYPT_DH_PRIVATE_BLOB;
 
         status = BCryptExportKey(dhctx->dh_handle, NULL, key_type,
@@ -3614,13 +3616,13 @@ int ssh2_dh_key_pair(ssh2_dh_ctx *dhctx, ssh2_bn *pub, const ssh2_bn *g,
 
             /* Copy the private key data into the dhctx bignum data buffer */
             memcpy(dhctx->dh_privbn->bignum, (unsigned char *)dh_key_blob +
-                                            sizeof(*dh_key_blob) +
-                                            3 * dh_key_blob->cbKey,
-                    dh_key_blob->cbKey);
+                                             sizeof(*dh_key_blob) +
+                                             3 * dh_key_blob->cbKey,
+                   dh_key_blob->cbKey);
 
             /* Make sure the private key is an odd number, because only
-            * odd primes can be used with the RSA-based fallback while
-            * DH itself does not seem to care about it being odd or not. */
+             * odd primes can be used with the RSA-based fallback while
+             * DH itself does not seem to care about it being odd or not. */
             if(!(dhctx->dh_privbn->bignum[dhctx->dh_privbn->length - 1] % 2)) {
                 wcng_zero_free(dh_key_blob, key_length_bytes);
                 /* discard everything first, then try again */
@@ -3690,7 +3692,7 @@ int ssh2_dh_validate(const ssh2_bn *f, const ssh2_bn *p)
     memcpy(pm1, pb, plen);
     for(i = plen; i-- > 0;) {
         if(pm1[i]--)  /* subtract one with borrow, big-endian */
-        break;
+            break;
     }
     q = pm1;
     pm1len = plen;
@@ -3744,8 +3746,8 @@ int ssh2_dh_secret(ssh2_dh_ctx *dhctx, ssh2_bn *secret,
 
         {
             /* Populate a BCRYPT_DH_KEY_BLOB; after the header follows the
-            * Modulus, Generator and Public data. Those components must have
-            * equal size in this representation. */
+             * Modulus, Generator and Public data. Those components must have
+             * equal size in this representation. */
             unsigned char *dest;
             unsigned char *src;
 
