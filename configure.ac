@@ -464,6 +464,24 @@ dnl Configure parameters
 
 dnl Append crypto lib
 if   test "$found_crypto" = "openssl"; then
+  dnl Pull in code from static libcrypto to check for a pthread dependency.
+  AC_CACHE_CHECK([for extra flags to link libcrypto],
+    [libssh2_cv_libcrypto_flags], [
+    libssh2_save_LIBS="$LIBS"
+    libssh2_cv_libcrypto_flags=unknown
+    for flag in '' -pthread; do
+      LIBS="$libssh2_save_LIBS $LIBSSL $LIBZ $flag"
+      AC_LINK_IFELSE([AC_LANG_PROGRAM([[#include <openssl/evp.h>]],
+        [[EVP_MD_CTX_free(EVP_MD_CTX_new());]])], [
+        libssh2_cv_libcrypto_flags=${flag:-none}
+        break
+      ])
+    done
+    LIBS="$libssh2_save_LIBS"
+  ])
+  if test "$libssh2_cv_libcrypto_flags" = "-pthread"; then
+    LDFLAGS="$LDFLAGS -pthread"
+  fi
   LIBS="${LIBS} ${LTLIBSSL}"
 elif test "$found_crypto" = "wolfssl"; then
   LIBS="${LIBS} ${LTLIBWOLFSSL}"
