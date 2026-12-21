@@ -1779,21 +1779,28 @@ int ssh2_channel_receive_window_adjust(LIBSSH2_CHANNEL *channel,
         ssh2_err(channel->session, rc, "Would block sending window adjust");
         return rc;
     }
-    else if(rc) {
+
+    /* A call that resumes a would-block send may carry a different
+       'adjustment' than the packet built earlier and just put on the wire,
+       so account for the amount actually granted to the peer. */
+    adjustment = ssh2_ntohu32(&channel->adjust_adjust[5]);
+
+    /* Back to idle, so that a later call builds a fresh packet from
+       adjust_queue instead of sending this one a second time. */
+    channel->adjust_state = ssh2_NB_state_idle;
+
+    if(rc) {
         channel->adjust_queue = adjustment;
         return ssh2_err(channel->session, LIBSSH2_ERROR_SOCKET_SEND,
                         "Unable to send transfer-window adjustment "
                         "packet, deferring");
     }
-    else {
-        if(adjustment > UINT32_MAX - channel->remote.window_size)
-            return ssh2_err(channel->session, LIBSSH2_ERROR_PROTO,
-                            "Window adjust out of bounds");
-        else
-            channel->remote.window_size += adjustment;
-    }
 
-    channel->adjust_state = ssh2_NB_state_idle;
+    if(adjustment > UINT32_MAX - channel->remote.window_size)
+        return ssh2_err(channel->session, LIBSSH2_ERROR_PROTO,
+                        "Window adjust out of bounds");
+
+    channel->remote.window_size += adjustment;
 
     return 0;
 }
