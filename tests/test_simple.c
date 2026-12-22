@@ -298,6 +298,95 @@ static int test_knownhost_check_raw_key(LIBSSH2_SESSION *session)
     return err;
 }
 
+static int test_knownhost_revoked(LIBSSH2_SESSION *session)
+{
+    /* a plain entry plus an @revoked entry for the same key: the
+       revoked key must never be reported as a match */
+    static const unsigned char rawkey[] = {
+        0x00, 0x00, 0x00, 0x0b, 's', 's', 'h', '-',
+        'e', 'd', '2', '5', '5', '1', '9',
+        0x00, 0x00, 0x00, 0x20,
+        0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+        0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
+        0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17,
+        0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f
+    };
+    static const char *lines[] = {
+        "host.example.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYH"
+        "CAkKCwwNDg8QERITFBUWFxgZGhscHR4f\n",
+        "@revoked * ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYH"
+        "CAkKCwwNDg8QERITFBUWFxgZGhscHR4f\n"
+    };
+    const int typemask =
+        LIBSSH2_KNOWNHOST_TYPE_PLAIN |
+        LIBSSH2_KNOWNHOST_KEYENC_RAW |
+        LIBSSH2_KNOWNHOST_KEY_ED25519;
+    LIBSSH2_KNOWNHOSTS *hosts;
+    int err = 0;
+    int rc;
+    size_t i;
+
+    hosts = libssh2_knownhost_init(session);
+    if(!hosts)
+        return 1;
+
+    for(i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
+        rc = libssh2_knownhost_readline(hosts, lines[i], strlen(lines[i]),
+                                        LIBSSH2_KNOWNHOST_FILE_OPENSSH);
+        if(rc) {
+            fprintf(stderr, "knownhost revoked: readline failed: %d\n",
+                rc);
+            err = 1;
+        }
+    }
+
+    rc = libssh2_knownhost_checkp(hosts, "host.example.com", 22,
+                                  (const char *)rawkey, sizeof(rawkey),
+                                  typemask, NULL);
+    if(rc != LIBSSH2_KNOWNHOST_CHECK_MISMATCH) {
+        fprintf(stderr, "knownhost revoked: expected MISMATCH(%d) got %d\n",
+                LIBSSH2_KNOWNHOST_CHECK_MISMATCH, rc);
+        err = 1;
+    }
+
+    libssh2_knownhost_free(hosts);
+
+    /* scanning past a match for a later @revoked entry must not turn
+       a plain match into a mismatch when another plain entry for the
+       same host holds a different key */
+    hosts = libssh2_knownhost_init(session);
+    if(!hosts)
+        return 1;
+
+    rc = libssh2_knownhost_readline(hosts, lines[0], strlen(lines[0]),
+                                    LIBSSH2_KNOWNHOST_FILE_OPENSSH);
+    if(rc)
+        err = 1;
+    {
+        static const char other[] =
+            "host.example.com ssh-ed25519 "
+            "AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYH"
+            "CAkKCwwNDg8QERITFBUWFxgZGhscHR4g\n";
+        rc = libssh2_knownhost_readline(hosts, other, strlen(other),
+                                        LIBSSH2_KNOWNHOST_FILE_OPENSSH);
+    }
+    if(rc)
+        err = 1;
+
+    rc = libssh2_knownhost_checkp(hosts, "host.example.com", 22,
+                                  (const char *)rawkey, sizeof(rawkey),
+                                  typemask, NULL);
+    if(rc != LIBSSH2_KNOWNHOST_CHECK_MATCH) {
+        fprintf(stderr, "knownhost revoked: expected MATCH(%d) got %d\n",
+                LIBSSH2_KNOWNHOST_CHECK_MATCH, rc);
+        err = 1;
+    }
+
+    libssh2_knownhost_free(hosts);
+
+    return err;
+}
+
 static int test_ssh2_dh_validate(void)
 {
     struct tbn {
@@ -1052,6 +1141,7 @@ int main(int argc, char *argv[])
     rc = test_ssh2_base64_decode(session);
     rc |= test_knownhost_ipv6(session);
     rc |= test_knownhost_check_raw_key(session);
+    rc |= test_knownhost_revoked(session);
     rc |= test_ssh2_dh_validate();
     rc |= test_ssh2_bn_from_bin();
     rc |= test_ssh2_scp_parse_c_fields();
