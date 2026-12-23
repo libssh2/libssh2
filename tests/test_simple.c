@@ -769,6 +769,83 @@ static int test_ssh2_pem_parse_bad_padding(void)
 
     return err > 0;
 }
+
+static int test_ssh2_pem_parse_bad_dek_info(void)
+{
+    static const struct {
+        const char *name;
+        const char *pem;
+        int expected_rc;
+    } cases[] = {
+        {
+            "short line",
+            PEM_RSA_HEADER "\n"
+            "Proc-Type: 4,ENCRYPTED\n"
+            "DEK-Info: \n"
+            "\n"
+            "x9wTwyw4T6PO7EmUNV0aow==\n"
+            PEM_RSA_FOOTER "\n",
+            LIBSSH2_ERROR_ALGO_UNSUPPORTED
+        },
+        {
+            "missing IV",
+            PEM_RSA_HEADER "\n"
+            "Proc-Type: 4,ENCRYPTED\n"
+            "DEK-Info: AES-128-CBC\n"
+            "\n"
+            "x9wTwyw4T6PO7EmUNV0aow==\n"
+            PEM_RSA_FOOTER "\n",
+            LIBSSH2_ERROR_PROTO
+        },
+        {
+            "truncated IV",
+            PEM_RSA_HEADER "\n"
+            "Proc-Type: 4,ENCRYPTED\n"
+            "DEK-Info: AES-128-CBC,001122\n"
+            "\n"
+            "x9wTwyw4T6PO7EmUNV0aow==\n"
+            PEM_RSA_FOOTER "\n",
+            LIBSSH2_ERROR_PROTO
+        }
+    };
+    LIBSSH2_SESSION *session;
+    size_t i;
+    int err = 0;
+
+    session = libssh2_session_init_ex(pem_test_alloc, pem_test_free,
+                                      pem_test_realloc, NULL);
+    if(!session) {
+        fprintf(stderr, "pem bad dek-info: session init failed\n");
+        return 1;
+    }
+
+    for(i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        unsigned char *data = NULL;
+        size_t datalen = 0;
+        int live = pem_live_allocs;
+        int rc = ssh2_pem_parse(session, PEM_RSA_HEADER, PEM_RSA_FOOTER, NULL,
+                                cases[i].pem, strlen(cases[i].pem), "pass",
+                                &data, &datalen, NULL);
+        if(rc != cases[i].expected_rc) {
+            fprintf(stderr, "pem bad dek-info (%s): rc=%d (want %d)\n",
+                    cases[i].name, rc, cases[i].expected_rc);
+            err++;
+        }
+        if(data) {
+            SSH2_FREE(session, data);
+            err++;
+        }
+        if(pem_live_allocs != live) {
+            fprintf(stderr, "pem bad dek-info (%s): %d alloc(s) leaked\n",
+                    cases[i].name, pem_live_allocs - live);
+            err++;
+        }
+    }
+
+    libssh2_session_free(session);
+
+    return err > 0;
+}
 #endif
 
 static int sftp_mkdir_recv_calls;
@@ -1068,6 +1145,7 @@ int main(int argc, char *argv[])
     rc |= test_sftp_fstat_status_ok(session);
 #if LIBSSH2_MD5_PEM && LIBSSH2_AES_CBC
     rc |= test_ssh2_pem_parse_bad_padding();
+    rc |= test_ssh2_pem_parse_bad_dek_info();
 #endif
 
     rc |= test_transport_empty_payload();
