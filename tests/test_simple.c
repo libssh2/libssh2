@@ -1030,6 +1030,72 @@ static int test_transport_empty_payload(void)
     return err > 0;
 }
 
+static int test_channel_length_overflow(void)
+{
+    LIBSSH2_SESSION *session;
+    LIBSSH2_CHANNEL *channel;
+    int rc;
+    int err = 0;
+
+    session = libssh2_session_init();
+    if(!session)
+        return 1;
+
+    channel = SSH2_CALLOC(session, sizeof(*channel));
+    if(!channel) {
+        libssh2_session_free(session);
+        return 1;
+    }
+    channel->session = session;
+    ssh2_list_add(&session->channels, &channel->node);
+
+    /* lengths that wrap/truncate the 32-bit packet length must be
+       rejected before any packet is allocated */
+    rc = libssh2_channel_signal_ex(channel, "TERM", SIZE_MAX - 10);
+    if(rc != LIBSSH2_ERROR_INVAL || channel->sendsignal_packet) {
+        fprintf(stderr, "channel signal overflow: rc=%d (want %d)\n",
+                rc, LIBSSH2_ERROR_INVAL);
+        err++;
+    }
+
+    rc = libssh2_channel_setenv_ex(channel, "VAR", UINT32_MAX,
+                                   "value", 10);
+    if(rc != LIBSSH2_ERROR_INVAL || channel->setenv_packet) {
+        fprintf(stderr, "channel setenv overflow: rc=%d (want %d)\n",
+                rc, LIBSSH2_ERROR_INVAL);
+        err++;
+    }
+
+    rc = libssh2_channel_process_startup(channel, "exec", UINT32_MAX,
+                                         "ls", 2);
+    if(rc != LIBSSH2_ERROR_INVAL || channel->process_packet) {
+        fprintf(stderr, "channel process overflow: rc=%d (want %d)\n",
+                rc, LIBSSH2_ERROR_INVAL);
+        err++;
+    }
+
+    if(libssh2_channel_open_ex(session, "session", UINT32_MAX,
+                               LIBSSH2_CHANNEL_WINDOW_DEFAULT,
+                               LIBSSH2_CHANNEL_PACKET_DEFAULT,
+                               NULL, 0) ||
+       session->open_packet) {
+        fprintf(stderr, "channel open overflow: not rejected\n");
+        err++;
+    }
+
+    /* a normal length is not rejected as invalid (it fails later,
+       at transport, since there is no connection) */
+    rc = libssh2_channel_signal_ex(channel, "TERM", 4);
+    if(rc == LIBSSH2_ERROR_INVAL) {
+        fprintf(stderr, "channel signal valid: rc=%d\n", rc);
+        err++;
+    }
+
+    libssh2_session_free(session);
+
+    return err > 0;
+}
+
 int main(int argc, char *argv[])
 {
     LIBSSH2_SESSION *session;
@@ -1071,6 +1137,7 @@ int main(int argc, char *argv[])
 #endif
 
     rc |= test_transport_empty_payload();
+    rc |= test_channel_length_overflow();
 
     libssh2_session_free(session);
 
