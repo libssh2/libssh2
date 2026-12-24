@@ -1005,18 +1005,26 @@ static int knownhost_line(LIBSSH2_KNOWNHOSTS *hosts,
         }
         key_type_len = key - key_type_name;
 
-        if(!strncmp(key_type_name, "ssh-ed25519", key_type_len))
+        /* Match the full key type name: a truncated name such as "ssh"
+           is unknown, not a prefix of "ssh-ed25519". */
+        if(key_type_len == 11 &&
+           !memcmp(key_type_name, "ssh-ed25519", key_type_len))
             key_type = LIBSSH2_KNOWNHOST_KEY_ED25519;
-        else if(!strncmp(key_type_name, "ecdsa-sha2-nistp256", key_type_len))
+        else if(key_type_len == 19 &&
+                !memcmp(key_type_name, "ecdsa-sha2-nistp256", key_type_len))
             key_type = LIBSSH2_KNOWNHOST_KEY_ECDSA_256;
-        else if(!strncmp(key_type_name, "ecdsa-sha2-nistp384", key_type_len))
+        else if(key_type_len == 19 &&
+                !memcmp(key_type_name, "ecdsa-sha2-nistp384", key_type_len))
             key_type = LIBSSH2_KNOWNHOST_KEY_ECDSA_384;
-        else if(!strncmp(key_type_name, "ecdsa-sha2-nistp521", key_type_len))
+        else if(key_type_len == 19 &&
+                !memcmp(key_type_name, "ecdsa-sha2-nistp521", key_type_len))
             key_type = LIBSSH2_KNOWNHOST_KEY_ECDSA_521;
-        else if(!strncmp(key_type_name, "ssh-rsa", key_type_len))
+        else if(key_type_len == 7 &&
+                !memcmp(key_type_name, "ssh-rsa", key_type_len))
             key_type = LIBSSH2_KNOWNHOST_KEY_SSHRSA;
 #if LIBSSH2_DSA && !defined(LIBSSH2_NO_DEPRECATED)
-        else if(!strncmp(key_type_name, "ssh-dss", key_type_len))
+        else if(key_type_len == 7 &&
+                !memcmp(key_type_name, "ssh-dss", key_type_len))
             key_type = LIBSSH2_KNOWNHOST_KEY_SSHDSS;
 #endif
         else

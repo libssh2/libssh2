@@ -298,6 +298,61 @@ static int test_knownhost_check_raw_key(LIBSSH2_SESSION *session)
     return err;
 }
 
+static int test_knownhost_truncated_key_type(LIBSSH2_SESSION *session)
+{
+    /* A truncated key type is unknown and must never match, even when
+       the key itself is the stored one. */
+    static const char * const lines[] = {
+        "host.example.com ssh AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYH"
+        "CAkKCwwNDg8QERITFBUWFxgZGhscHR4f\n",
+        "host.example.com s AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYH"
+        "CAkKCwwNDg8QERITFBUWFxgZGhscHR4f\n",
+        "host.example.com ecdsa-sha2-nistp25 "
+        "AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYH"
+        "CAkKCwwNDg8QERITFBUWFxgZGhscHR4f\n"
+    };
+    static const char key[] =
+        "AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f";
+    const int typemasks[] = {
+        LIBSSH2_KNOWNHOST_TYPE_PLAIN | LIBSSH2_KNOWNHOST_KEYENC_BASE64 |
+        LIBSSH2_KNOWNHOST_KEY_ED25519,
+        LIBSSH2_KNOWNHOST_TYPE_PLAIN | LIBSSH2_KNOWNHOST_KEYENC_BASE64 |
+        LIBSSH2_KNOWNHOST_KEY_ED25519,
+        LIBSSH2_KNOWNHOST_TYPE_PLAIN | LIBSSH2_KNOWNHOST_KEYENC_BASE64 |
+        LIBSSH2_KNOWNHOST_KEY_ECDSA_256
+    };
+    size_t i;
+    int err = 0;
+
+    for(i = 0; i < sizeof(lines) / sizeof(lines[0]); i++) {
+        LIBSSH2_KNOWNHOSTS *hosts = libssh2_knownhost_init(session);
+        int rc;
+
+        if(!hosts)
+            return 1;
+        rc = libssh2_knownhost_readline(hosts, lines[i], strlen(lines[i]),
+                                        LIBSSH2_KNOWNHOST_FILE_OPENSSH);
+        if(rc) {
+            fprintf(stderr, "knownhost truncated type: readline failed %d\n",
+                    rc);
+            err = 1;
+        }
+        else {
+            rc = libssh2_knownhost_check(hosts, "host.example.com", key,
+                                         sizeof(key) - 1, typemasks[i],
+                                         NULL);
+            if(rc != LIBSSH2_KNOWNHOST_CHECK_NOTFOUND) {
+                fprintf(stderr, "knownhost truncated type %u: expected "
+                        "NOTFOUND(%d) got %d\n", (unsigned int)i,
+                        LIBSSH2_KNOWNHOST_CHECK_NOTFOUND, rc);
+                err = 1;
+            }
+        }
+        libssh2_knownhost_free(hosts);
+    }
+    return err;
+}
+
 static int test_ssh2_dh_validate(void)
 {
     struct tbn {
@@ -1052,6 +1107,7 @@ int main(int argc, char *argv[])
     rc = test_ssh2_base64_decode(session);
     rc |= test_knownhost_ipv6(session);
     rc |= test_knownhost_check_raw_key(session);
+    rc |= test_knownhost_truncated_key_type(session);
     rc |= test_ssh2_dh_validate();
     rc |= test_ssh2_bn_from_bin();
     rc |= test_ssh2_scp_parse_c_fields();
