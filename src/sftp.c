@@ -3353,10 +3353,12 @@ int libssh2_sftp_statvfs(LIBSSH2_SFTP *sftp,
     int rc;
     if(!sftp || !st)
         return LIBSSH2_ERROR_BAD_USE;
+#if SIZE_MAX > UINT32_MAX
     if((libssh2_uint64_t)path_len > UINT32_MAX)
         return ssh2_err(sftp->channel->session,
                         LIBSSH2_ERROR_OUT_OF_BOUNDARY,
                         "Input too large sftp_statvfs");
+#endif
     BLOCK_ADJUST(rc, sftp->channel->session,
                  sftp_statvfs(sftp, path, (unsigned int)path_len, st));
     return rc;
