@@ -1150,7 +1150,8 @@ static LIBSSH2_SFTP_HANDLE *sftp_open(LIBSSH2_SFTP *sftp,
            flags(4) */
         packet_len = 13 + (open_file ? (4 + sftp_attrsize(attrs.flags)) : 0);
 
-        if(filename_len > UINT32_MAX - packet_len) {
+        if((libssh2_uint64_t)filename_len >
+           (libssh2_uint64_t)UINT32_MAX - packet_len) {
             ssh2_err(session, LIBSSH2_ERROR_PROTO,
                      "Input too large sftp_open");
             return NULL;
@@ -2705,7 +2706,8 @@ static int sftp_unlink(LIBSSH2_SFTP *sftp,
     /* 13 = packet_len(4) + packet_type(1) + request_id(4) + filename_len(4) */
     packet_len = 13;
 
-    if(filename_len > UINT32_MAX - packet_len)
+    if((libssh2_uint64_t)filename_len >
+       (libssh2_uint64_t)UINT32_MAX - packet_len)
         return ssh2_err(session, LIBSSH2_ERROR_OUT_OF_BOUNDARY,
                         "Input too large sftp_unlink");
     packet_len += (uint32_t)filename_len;
@@ -2953,12 +2955,14 @@ static int sftp_posix_rename(LIBSSH2_SFTP *sftp, const char *source_filename,
 
     packet_len = 45;
 
-    if(source_filename_len > UINT32_MAX - packet_len)
+    if((libssh2_uint64_t)source_filename_len >
+       (libssh2_uint64_t)UINT32_MAX - packet_len)
         return ssh2_err(session, LIBSSH2_ERROR_OUT_OF_BOUNDARY,
                         "Input too large posix-rename@openssh.com");
     packet_len += (uint32_t)source_filename_len;
 
-    if(dest_filename_len > UINT32_MAX - packet_len)
+    if((libssh2_uint64_t)dest_filename_len >
+       (libssh2_uint64_t)UINT32_MAX - packet_len)
         return ssh2_err(session, LIBSSH2_ERROR_OUT_OF_BOUNDARY,
                         "Input too large (2) posix-rename@openssh.com");
     packet_len += (uint32_t)dest_filename_len;
@@ -3349,7 +3353,7 @@ int libssh2_sftp_statvfs(LIBSSH2_SFTP *sftp,
     int rc;
     if(!sftp || !st)
         return LIBSSH2_ERROR_BAD_USE;
-    if(path_len > UINT32_MAX)
+    if((libssh2_uint64_t)path_len > UINT32_MAX)
         return ssh2_err(sftp->channel->session,
                         LIBSSH2_ERROR_OUT_OF_BOUNDARY,
                         "Input too large sftp_statvfs");
