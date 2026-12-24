@@ -40,8 +40,12 @@ for.
 moment. The callback is responsible to obtain responses for the challenges,
 fill the provided data structure and then return control. Use the custom
 LIBSSH2_ALLOC_FUNC (or, if not set, the default system allocator) to allocate
-memory for the `text` field. Responses are sent to the host. The callback
-prototype must match this:
+memory for the `text` field. The library releases each response `text` using
+the session's free function. On platforms with separate application and
+library memory runtimes, such as Windows, pass matching allocation and
+deallocation callbacks to *libssh2_session_init_ex(3)* so the application and
+library use the same memory allocator. Responses are sent to the host. The
+callback prototype must match this:
 
 ~~~c
 void response(const char *name,
