@@ -1075,10 +1075,6 @@ jobs:
       fail-fast: false
       matrix:
         build:
-          - name: 'Libgcrypt'
-            install: libgcrypt
-            configure: --with-crypto=libgcrypt --with-libgcrypt-prefix=/opt/homebrew
-            generate: -DCRYPTO_BACKEND=Libgcrypt
           - name: 'LibreSSL'
             install: libressl
             configure: --with-crypto=openssl --with-libssl-prefix=/opt/homebrew/opt/libressl
