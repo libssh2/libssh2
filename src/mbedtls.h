@@ -158,10 +158,11 @@ struct mbed_hash_ctx {
  */
 
 #if LIBSSH2_ECDSA
+/* Values are the PSA key sizes in bits for the SECP_R1 curve family */
 typedef enum {
-    SSH2_EC_CURVE_NISTP256 = MBEDTLS_ECP_DP_SECP256R1,
-    SSH2_EC_CURVE_NISTP384 = MBEDTLS_ECP_DP_SECP384R1,
-    SSH2_EC_CURVE_NISTP521 = MBEDTLS_ECP_DP_SECP521R1,
+    SSH2_EC_CURVE_NISTP256 = 256,
+    SSH2_EC_CURVE_NISTP384 = 384,
+    SSH2_EC_CURVE_NISTP521 = 521,
     SSH2_EC_CURVE_NONE = 0
 } ssh2_curve_type;
 
