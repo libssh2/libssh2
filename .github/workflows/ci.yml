@@ -1102,6 +1102,7 @@ jobs:
           persist-credentials: false
 
       - name: 'CM configure'
+        if: ${{ matrix.build.generate }}
         env:
           MATRIX_GENERATE: '${{ matrix.build.generate }}'
         run: |
@@ -1117,21 +1118,27 @@ jobs:
             -DRUN_SSHD_TESTS=OFF
 
       - name: 'CM configure log'
-        if: ${{ !cancelled() }}
+        if: ${{ matrix.build.generate && !cancelled() }}
         run: cat bld-cm/CMakeFiles/CMakeConfigureLog.yaml 2>/dev/null || true
       - name: 'CM libssh2_config.h'
+        if: ${{ matrix.build.generate }}
         run: echo '::group::raw'; cat bld-cm/src/libssh2_config.h || true; echo '::endgroup::'; grep -F '#define' bld-cm/src/libssh2_config.h | sort || true
       - name: 'CM build'
+        if: ${{ matrix.build.generate }}
         run: cmake --build bld-cm --verbose
       - name: 'CM tests'
+        if: ${{ matrix.build.generate }}
         timeout-minutes: 10
         run: cd bld-cm && ctest --parallel 8 -VV --output-on-failure
       - name: 'CM build examples'
+        if: ${{ matrix.build.generate }}
         run: cmake --build bld-cm --verbose --target libssh2-examples-build
 
       - name: 'AM autoreconf'
+        if: ${{ matrix.build.configure }}
         run: autoreconf -fi
       - name: 'AM configure'
+        if: ${{ matrix.build.configure }}
         env:
           MATRIX_CONFIGURE: '${{ matrix.build.configure }}'
         run: |
@@ -1147,16 +1154,20 @@ jobs:
             --disable-dependency-tracking --disable-examples-build
 
       - name: 'AM configure log'
-        if: ${{ !cancelled() }}
+        if: ${{ matrix.build.configure && !cancelled() }}
         run: cat bld-am/config.log 2>/dev/null || true
       - name: 'AM libssh2_config.h'
+        if: ${{ matrix.build.configure }}
         run: echo '::group::raw'; cat bld-am/src/libssh2_config.h || true; echo '::endgroup::'; grep -F '#define' bld-am/src/libssh2_config.h | sort || true
       - name: 'AM build'
+        if: ${{ matrix.build.configure }}
         run: make -C bld-am -j4 V=1
       - name: 'AM tests'
+        if: ${{ matrix.build.configure }}
         timeout-minutes: 10
         run: make -C bld-am check V=1 || { cat bld-am/tests/*.log; false; }
       - name: 'AM build examples'
+        if: ${{ matrix.build.configure }}
         run: make -C bld-am V=1 examples
 
   cross:
