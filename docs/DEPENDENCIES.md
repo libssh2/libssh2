@@ -16,6 +16,13 @@ We aim to support these or later versions:
 - wolfSSL        5.4.0 (2022-07-11)
 - zlib           1.2.5.2 (2011-12-11)
 
+## mbedTLS
+
+mbedTLS can be used safely in a multi-threaded environment provided that
+mbedTLS is compiled with `MBEDTLS_THREADING_C` enabled.
+
+https://mbed-tls.readthedocs.io/en/latest/kb/development/thread-safety-and-multi-threading
+
 ## Build tools
 
 Building libssh2 requires these or later tool versions:
