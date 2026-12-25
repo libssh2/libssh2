@@ -5,6 +5,7 @@ Title: libssh2_session_handshake
 Section: 3
 Source: libssh2
 See-also:
+  - libssh2_session_handshake_callbacks(3)
   - libssh2_session_free(3)
   - libssh2_session_init_ex(3)
 ---

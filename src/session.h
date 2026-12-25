@@ -47,6 +47,12 @@
 #define BLOCK_ADJUST(rc, session, x)                                 \
     do {                                                             \
         ssh2_time_t entry_time = ssh2_now();                         \
+        if((session) && (session)->callback_active) {                \
+            (rc) = LIBSSH2_ERROR_BAD_USE;                            \
+            ssh2_err(session, LIBSSH2_ERROR_BAD_USE,                 \
+                     "Recursive transport callback");                \
+            break;                                                   \
+        }                                                            \
         do {                                                         \
             (rc) = (x);                                              \
             /* the order of the check below is important to properly \
@@ -68,6 +74,12 @@
     do {                                                                    \
         ssh2_time_t entry_time = ssh2_now();                                \
         int rc;                                                             \
+        if((session) && (session)->callback_active) {                        \
+            ssh2_err(session, LIBSSH2_ERROR_BAD_USE,                         \
+                     "Recursive transport callback");                        \
+            (ptr) = NULL;                                                    \
+            break;                                                           \
+        }                                                                    \
         do {                                                                \
             (ptr) = (x);                                                    \
             if(!(session) || !(session)->api_block_mode || (ptr) ||         \

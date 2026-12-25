@@ -1098,6 +1098,13 @@ LIBSSH2_AGENT *libssh2_agent_init(LIBSSH2_SESSION *session)
 {
     LIBSSH2_AGENT *agent;
 
+    if(!session)
+        return NULL;
+    if(session->transport_mode == SSH2_TRANSPORT_CALLBACK) {
+        ssh2_err(session, LIBSSH2_ERROR_BAD_USE,
+                 "Local agent unavailable on callback transport");
+        return NULL;
+    }
     agent = SSH2_CALLOC(session, sizeof(*agent));
     if(!agent) {
         ssh2_err(session, LIBSSH2_ERROR_ALLOC,
@@ -1115,6 +1122,7 @@ LIBSSH2_AGENT *libssh2_agent_init(LIBSSH2_SESSION *session)
     agent->pending_io = FALSE;
 #endif
 
+    session->agent_handles++;
     return agent;
 }
 
@@ -1312,6 +1320,7 @@ void libssh2_agent_free(LIBSSH2_AGENT *agent)
         SSH2_FREE(agent->session, agent->identity_agent_path);
 
     agent_free_identities(agent);
+    agent->session->agent_handles--;
     SSH2_FREE(agent->session, agent);
 }
 
