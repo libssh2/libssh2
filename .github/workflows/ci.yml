@@ -149,7 +149,7 @@ jobs:
             sha256sum pkg.bin | tee /dev/stderr | grep -wF -- "${OLD_CMAKE_SHA256_LINUX_ARM}" >/dev/null && tar -xzf pkg.bin && rm -f pkg.bin
             printf '%s' ~/cmake-"${OLD_CMAKE_VERSION}"-Linux-aarch64/bin/cmake > ~/old-cmake-path.txt
           else
-            brew install libgcrypt openssl mbedtls@4 wolfssl
+            brew install libgcrypt openssl mbedtls wolfssl
             cd ~
             curl --disable --fail --silent --show-error --connect-timeout 15 --max-time 60 --retry 3 --retry-connrefused \
               --location --proto-redir =https "https://github.com/Kitware/CMake/releases/download/v${OLD_CMAKE_VERSION}/cmake-${OLD_CMAKE_VERSION}-macos-universal.tar.gz" --output pkg.bin
@@ -181,7 +181,7 @@ jobs:
             export PKG_CONFIG_PATH; PKG_CONFIG_PATH="$(brew --prefix mbedtls@3)/lib/pkgconfig"
             export LDFLAGS; LDFLAGS="-Wl,-rpath,$(brew --prefix mbedtls@3)/lib"
           elif [[ "${MATRIX_IMAGE}" = *'macos'* ]]; then
-            export PKG_CONFIG_PATH; PKG_CONFIG_PATH="$(brew --prefix mbedtls@4)"/lib/pkgconfig
+            export PKG_CONFIG_PATH; PKG_CONFIG_PATH="$(brew --prefix mbedtls)"/lib/pkgconfig
           fi
           ./tests/cmake/test.sh find_package -DCRYPTO_BACKEND=mbedTLS
 
@@ -1085,8 +1085,8 @@ jobs:
             install: libressl
           # configure: --with-crypto=openssl --with-libssl-prefix=/opt/homebrew/opt/libressl
             generate: -DCRYPTO_BACKEND=OpenSSL -DOPENSSL_ROOT_DIR=/opt/homebrew/opt/libressl
-          - name: 'mbedTLS 4'
-            install: mbedtls@4
+          - name: 'mbedTLS'
+            install: mbedtls
             configure: --with-crypto=mbedtls --with-libmbedcrypto-prefix=/opt/homebrew
             generate: -DCRYPTO_BACKEND=mbedTLS
           - name: 'mbedTLS 3'
@@ -1116,8 +1116,8 @@ jobs:
         env:
           MATRIX_GENERATE: '${{ matrix.build.generate }}'
         run: |
-          if [ "${MATRIX_INSTALL}" = 'mbedtls@4' ]; then
-            export PKG_CONFIG_PATH; PKG_CONFIG_PATH="$(brew --prefix mbedtls@4)"/lib/pkgconfig
+          if [ "${MATRIX_INSTALL}" = 'mbedtls' ]; then
+            export PKG_CONFIG_PATH; PKG_CONFIG_PATH="$(brew --prefix mbedtls)"/lib/pkgconfig
           elif [ "${MATRIX_INSTALL}" = 'mbedtls@3' ]; then
             export PKG_CONFIG_PATH; PKG_CONFIG_PATH="$(brew --prefix mbedtls@3)"/lib/pkgconfig
           fi
@@ -1154,9 +1154,9 @@ jobs:
         env:
           MATRIX_CONFIGURE: '${{ matrix.build.configure }}'
         run: |
-          if [ "${MATRIX_INSTALL}" = 'mbedtls@4' ]; then
-            export CPPFLAGS; CPPFLAGS=-I"$(brew --prefix mbedtls@4)"/include
-            export LDFLAGS; LDFLAGS=-L"$(brew --prefix mbedtls@4)"/lib
+          if [ "${MATRIX_INSTALL}" = 'mbedtls' ]; then
+            export CPPFLAGS; CPPFLAGS=-I"$(brew --prefix mbedtls)"/include
+            export LDFLAGS; LDFLAGS=-L"$(brew --prefix mbedtls)"/lib
           elif [ "${MATRIX_INSTALL}" = 'mbedtls@3' ]; then
             export CPPFLAGS; CPPFLAGS=-I"$(brew --prefix mbedtls@3)"/include
             export LDFLAGS; LDFLAGS=-L"$(brew --prefix mbedtls@3)"/lib
