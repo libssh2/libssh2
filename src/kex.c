@@ -2584,8 +2584,8 @@ static int kex_mlkem768x25519_sha256(
         }
 
          /* The x25519 shared secret is a fixed-width 32-byte array, but
-           ssh2_bn_to_bin() omits leading zero bytes. Zero fill the field and
-           write the value right-aligned. */
+            ssh2_bn_to_bin() omits leading zero bytes. Zero fill the field and
+            write the value right-aligned. */
         x25519_len = ssh2_bn_bytes(exchange_state->k);
         if(x25519_len == 0 || x25519_len > SSH2_ED25519_KEY_LEN) {
             ssh2_explicit_zero(shared_secret, sizeof(shared_secret));
