@@ -1077,11 +1077,9 @@ jobs:
         build:
           - name: 'LibreSSL'
             install: libressl
-            configure: --with-crypto=openssl --with-libssl-prefix=/opt/homebrew/opt/libressl
             generate: -DCRYPTO_BACKEND=OpenSSL -DOPENSSL_ROOT_DIR=/opt/homebrew/opt/libressl
           - name: 'mbedTLS'
             install: mbedtls@3
-            configure: --with-crypto=mbedtls --with-libmbedcrypto-prefix=/opt/homebrew
             generate: -DCRYPTO_BACKEND=mbedTLS
           - name: 'OpenSSL 4'
             install: openssl@4
@@ -1090,7 +1088,6 @@ jobs:
           - name: 'wolfSSL'
             install: wolfssl
             configure: --with-crypto=wolfssl --with-libwolfssl-prefix=/opt/homebrew
-            generate: -DCRYPTO_BACKEND=wolfSSL
     steps:
       - name: 'install packages'
         env:
