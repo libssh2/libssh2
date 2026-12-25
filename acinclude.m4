@@ -976,22 +976,30 @@ AC_DEFUN([CURL_CONFIGURE_REENTRANT], [
 
 dnl LIBSSH2_LIB_HAVE_LINKFLAGS
 dnl --------------------------
-dnl Wrapper around LIBSSH2_HAVE_LINKFLAGS to also check $prefix/lib, if set.
-dnl
-dnl autoconf only checks $prefix/lib64 if gcc -print-search-dirs output
-dnl includes a directory named lib64. To find libraries in $prefix/lib
-dnl we append -L$prefix/lib to LDFLAGS before checking.
+dnl Search an explicit prefix before the linker's default directories.
+dnl Keep the prefix paths separate from user LDFLAGS for pkg-config.
 dnl
 dnl For convenience, $4 is expanded if [lib]$1 is found.
 
 AC_DEFUN([LIBSSH2_LIB_HAVE_LINKFLAGS], [
   libssh2_save_CPPFLAGS="$CPPFLAGS"
   libssh2_save_LDFLAGS="$LDFLAGS"
+  LDFLAGSPC=
 
-  if test "${with_lib$1_prefix+set}" = set -a "${with_lib$1_prefix}" != 'no'; then
-    CPPFLAGS="$CPPFLAGS${CPPFLAGS:+ }-I${with_lib$1_prefix}/include"
-    LDFLAGS="$LDFLAGS${LDFLAGS:+ }-L${with_lib$1_prefix}/lib"
-  fi
+  case "${with_lib$1_prefix}" in
+    yes|no|"") ;;
+    *)
+      CPPFLAGS="$CPPFLAGS${CPPFLAGS:+ }-I${with_lib$1_prefix}/include"
+      for libssh2_dir in "${with_lib$1_prefix}/lib" "${with_lib$1_prefix}/lib64"; do
+        if test -d "$libssh2_dir"; then
+          LDFLAGSPC="$LDFLAGSPC${LDFLAGSPC:+ }-L$libssh2_dir"
+        fi
+      done
+      if test -n "$LDFLAGSPC"; then
+        LDFLAGS="$LDFLAGSPC${LDFLAGS:+ }$LDFLAGS"
+      fi
+      ;;
+  esac
 
   LIBSSH2_HAVE_LINKFLAGS([$1], [$2], [$3])
 
@@ -1000,6 +1008,7 @@ AC_DEFUN([LIBSSH2_LIB_HAVE_LINKFLAGS], [
   else
     CPPFLAGS="$libssh2_save_CPPFLAGS"
     LDFLAGS="$libssh2_save_LDFLAGS"
+    LDFLAGSPC=
   fi
 ])
 
