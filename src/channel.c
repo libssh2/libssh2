@@ -129,6 +129,11 @@ LIBSSH2_CHANNEL *ssh2_channel_open(LIBSSH2_SESSION *session,
         session->open_data = NULL;
         /* 17 = packet_type(1) + channel_type_len(4) + sender_channel(4) +
            window_size(4) + packet_size(4) */
+        if(channel_type_len > UINT32_MAX - 17) {
+            ssh2_err(session, LIBSSH2_ERROR_INVAL,
+                     "channel type length too large");
+            return NULL;
+        }
         session->open_packet_len = channel_type_len + 17;
         session->open_local_channel = ssh2_channel_nextid(session);
 
@@ -830,6 +835,10 @@ static int channel_setenv(LIBSSH2_CHANNEL *channel,
     if(channel->setenv_state == ssh2_NB_state_idle) {
         /* 21 = packet_type(1) + channel_id(4) + request_len(4) +
            request(3)"env" + want_reply(1) + varname_len(4) + value_len(4) */
+        if(value_len > UINT32_MAX - 21 ||
+           varname_len > UINT32_MAX - 21 - value_len)
+            return ssh2_err(session, LIBSSH2_ERROR_INVAL,
+                            "env variable lengths too large");
         channel->setenv_packet_len = varname_len + value_len + 21;
 
         /* Zero the whole thing out */
@@ -1285,6 +1294,11 @@ static int channel_x11_req(LIBSSH2_CHANNEL *channel, int single_connection,
         /* 30 = packet_type(1) + channel(4) + x11_req_len(4) + "x11-req"(7) +
            want_reply(1) + single_cnx(1) + proto_len(4) + cookie_len(4) +
            screen_num(4) */
+        if((libssh2_uint64_t)proto_len > (libssh2_uint64_t)UINT32_MAX - 30 ||
+           (libssh2_uint64_t)cookie_len >
+               (libssh2_uint64_t)UINT32_MAX - 30 - proto_len)
+            return ssh2_err(session, LIBSSH2_ERROR_INVAL,
+                            "x11-req lengths too large");
         channel->reqX11_packet_len = proto_len + cookie_len + 30;
 
         /* Zero the whole thing out */
@@ -1425,7 +1439,14 @@ int ssh2_channel_process_startup(LIBSSH2_CHANNEL *channel,
                         "Channel can not be reused");
 
     if(channel->process_state == ssh2_NB_state_idle) {
-        /* 10 = packet_type(1) + channel(4) + request_len(4) + want_reply(1) */
+        /* 10 = packet_type(1) + channel(4) + request_len(4) + want_reply(1),
+           plus message_len(4) when a message is present */
+        if((libssh2_uint64_t)request_len >
+               (libssh2_uint64_t)UINT32_MAX - (message ? 14 : 10) ||
+           (message &&
+            (libssh2_uint64_t)message_len > UINT32_MAX))
+            return ssh2_err(session, LIBSSH2_ERROR_INVAL,
+                            "channel request lengths too large");
         channel->process_packet_len = request_len + 10;
 
         /* Zero the whole thing out */
@@ -2815,6 +2836,10 @@ static int channel_signal(LIBSSH2_CHANNEL *channel,
         /* 20 = packet_type(1) + channel(4) +
                 signal_len + sizeof(signal) - 1 + want_reply(1) +
                 signame_len_len(4) */
+        if((libssh2_uint64_t)signame_len >
+           (libssh2_uint64_t)UINT32_MAX - 20)
+            return ssh2_err(session, LIBSSH2_ERROR_INVAL,
+                            "signal name length too large");
         channel->sendsignal_packet_len = 20 + signame_len;
 
         s = channel->sendsignal_packet =
