@@ -18,8 +18,8 @@ We aim to support these or later versions:
 
 ## mbedTLS
 
-mbedTLS can be used safely in a multi-threaded environment provided that mbedTLS is
-compiled with `MBEDTLS_THREADING_C` enabled.
+mbedTLS can be used safely in a multi-threaded environment provided that
+mbedTLS is compiled with `MBEDTLS_THREADING_C` enabled.
 
 https://mbed-tls.readthedocs.io/en/latest/kb/development/thread-safety-and-multi-threading
 
