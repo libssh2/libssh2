@@ -974,6 +974,152 @@ static int test_sftp_statvfs_partial_write(void)
     return err > 0;
 }
 
+/* Minimal in-process SFTP server, returning at most 'cap' bytes per read */
+static struct {
+    unsigned char out[256 * 1024]; /* SSH packets to the client */
+    size_t out_len;
+    size_t out_pos;
+    uint32_t file_size;
+    uint32_t cap;
+} sftp_srv;
+
+static LIBSSH2_SEND_FUNC(sftp_srv_send)
+{
+    /* SSH packet header(5) + CHANNEL_DATA header(9) + FXP_READ packet(29) */
+    const unsigned char *req = (const unsigned char *)buffer + 14;
+    unsigned char *s = &sftp_srv.out[sftp_srv.out_len];
+    uint32_t offset, len, i;
+
+    (void)socket;
+    (void)flags;
+    (void)abstract;
+
+    if(((const unsigned char *)buffer)[5] != SSH_MSG_CHANNEL_DATA)
+        return (ssize_t)length;
+
+    offset = ssh2_ntohu32(req + 21);
+    len = SSH2_MIN(ssh2_ntohu32(req + 25), sftp_srv.cap);
+    if(offset >= sftp_srv.file_size)
+        len = 0;
+    else
+        len = SSH2_MIN(len, sftp_srv.file_size - offset);
+
+    if(sftp_srv.out_len + len + 64 > sizeof(sftp_srv.out))
+        return -1;
+
+    ssh2_store_u32(&s, 1 + 9 + 13 + len + 4);
+    *s++ = 4; /* padding length */
+    *s++ = SSH_MSG_CHANNEL_DATA;
+    ssh2_store_u32(&s, 0); /* channel */
+    ssh2_store_u32(&s, 13 + len);
+    ssh2_store_u32(&s, 9 + len);
+    /* SSH_FXP_STATUS or SSH_FXP_DATA */
+    *s++ = offset >= sftp_srv.file_size ? 101 : 103;
+    memcpy(s, req + 5, 4); /* request id */
+    s += 4;
+    ssh2_store_u32(&s, offset >= sftp_srv.file_size ? LIBSSH2_FX_EOF : len);
+    for(i = 0; i < len; i++)
+        *s++ = (unsigned char)((offset + i) % 251);
+    memset(s, 0, 4);
+    s += 4;
+    sftp_srv.out_len = (size_t)(s - sftp_srv.out);
+
+    return (ssize_t)length;
+}
+
+static LIBSSH2_RECV_FUNC(sftp_srv_recv)
+{
+    size_t len = SSH2_MIN(length, sftp_srv.out_len - sftp_srv.out_pos);
+
+    (void)socket;
+    (void)flags;
+    (void)abstract;
+
+    if(!len) {
+        sftp_srv.out_len = sftp_srv.out_pos = 0;
+        return -EAGAIN;
+    }
+    memcpy(buffer, &sftp_srv.out[sftp_srv.out_pos], len);
+    sftp_srv.out_pos += len;
+
+    return (ssize_t)len;
+}
+
+/* The server may return less data than requested before the end of file */
+static int test_sftp_read_short(uint32_t file_size, uint32_t cap,
+                                ssize_t expected)
+{
+    static char buffer[16384];
+    LIBSSH2_SESSION *session;
+    LIBSSH2_CHANNEL *channel;
+    LIBSSH2_SFTP sftp;
+    LIBSSH2_SFTP_HANDLE *handle;
+    uint32_t total = 0;
+    ssize_t nread;
+    int tries = 0;
+    int corrupt = 0;
+
+    session = libssh2_session_init();
+    if(!session)
+        return 1;
+    channel = SSH2_CALLOC(session, sizeof(*channel));
+    handle = SSH2_CALLOC(session, sizeof(*handle));
+    if(!channel || !handle) {
+        if(channel)
+            SSH2_FREE(session, channel);
+        if(handle)
+            SSH2_FREE(session, handle);
+        libssh2_session_free(session);
+        return 1;
+    }
+
+    memset(&sftp_srv, 0, sizeof(sftp_srv));
+    sftp_srv.file_size = file_size;
+    sftp_srv.cap = cap;
+
+    session->send_cb = sftp_srv_send;
+    session->recv_cb = sftp_srv_recv;
+    session->socket_state = SSH2_SOCKET_CONNECTED;
+    libssh2_session_set_blocking(session, 0);
+
+    channel->session = session;
+    channel->local.window_size = LIBSSH2_CHANNEL_WINDOW_DEFAULT;
+    channel->local.packet_size = LIBSSH2_CHANNEL_PACKET_DEFAULT;
+    channel->remote.window_size = LIBSSH2_CHANNEL_WINDOW_DEFAULT;
+    channel->remote.window_size_initial = LIBSSH2_CHANNEL_WINDOW_DEFAULT;
+    channel->remote.packet_size = LIBSSH2_CHANNEL_PACKET_DEFAULT;
+    ssh2_list_add(&session->channels, &channel->node);
+
+    memset(&sftp, 0, sizeof(sftp));
+    sftp.channel = channel;
+    handle->sftp = &sftp;
+    handle->handle_type = LIBSSH2_SFTP_HANDLE_FILE;
+    handle->handle_len = 4;
+    ssh2_list_add(&sftp.sftp_handles, &handle->node);
+
+    do {
+        ssize_t i;
+        nread = libssh2_sftp_read(handle, buffer, sizeof(buffer));
+        for(i = 0; i < nread; i++) {
+            if((unsigned char)buffer[i] != total++ % 251)
+                corrupt = 1;
+        }
+    } while((nread > 0 || nread == LIBSSH2_ERROR_EAGAIN) && ++tries < 1000);
+
+    /* free everything without talking to the server */
+    session->socket_state = SSH2_SOCKET_DISCONNECTED;
+    libssh2_sftp_close_handle(handle);
+    libssh2_sftp_shutdown(&sftp);
+    libssh2_session_free(session);
+
+    if(nread != expected || corrupt || total != (cap ? file_size : 0)) {
+        fprintf(stderr, "sftp read: size=%u cap=%u: got %u bytes, rc=%d, "
+                "corrupt=%d\n", file_size, cap, total, (int)nread, corrupt);
+        return 1;
+    }
+    return 0;
+}
+
 static const unsigned char *transport_feed;
 static size_t transport_feed_len;
 
@@ -1058,6 +1204,9 @@ int main(int argc, char *argv[])
     rc |= test_ssh2_pem_decode_indefinite();
     rc |= test_sftp_mkdir_resume_fail_cleanup();
     rc |= test_sftp_statvfs_partial_write();
+    rc |= test_sftp_read_short(100000, 7000, 0);
+    rc |= test_sftp_read_short(25000, 20000, 0); /* was cut off at 20000 */
+    rc |= test_sftp_read_short(1000, 0, LIBSSH2_ERROR_SFTP_PROTOCOL);
 #if LIBSSH2_RSA_SHA2
     rc |= test_userauth_sign_algs_fail_cleanup(session);
 #endif
