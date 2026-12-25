@@ -478,7 +478,7 @@ fi
 LIBS="${LIBS} ${LTLIBZ}"
 
 dnl Include only the prefix search paths from LDFLAGS for static consumers.
-LIBSSH2_PC_LIBS_PRIVATE="$libssh2_prefix_ldflags$LIBS"
+LIBSSH2_PC_LIBS_PRIVATE="${LDFLAGSPC:+$LDFLAGSPC }$LIBS"
 AC_SUBST(LIBSSH2_PC_LIBS_PRIVATE)
 
 dnl merge the pkg-config private fields into public ones when static-only

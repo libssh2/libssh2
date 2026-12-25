@@ -984,7 +984,7 @@ dnl For convenience, $4 is expanded if [lib]$1 is found.
 AC_DEFUN([LIBSSH2_LIB_HAVE_LINKFLAGS], [
   libssh2_save_CPPFLAGS="$CPPFLAGS"
   libssh2_save_LDFLAGS="$LDFLAGS"
-  libssh2_prefix_ldflags=
+  LDFLAGSPC=
 
   case "${with_lib$1_prefix}" in
     yes|no|"") ;;
@@ -992,10 +992,12 @@ AC_DEFUN([LIBSSH2_LIB_HAVE_LINKFLAGS], [
       CPPFLAGS="$CPPFLAGS${CPPFLAGS:+ }-I${with_lib$1_prefix}/include"
       for libssh2_dir in "${with_lib$1_prefix}/lib" "${with_lib$1_prefix}/lib64"; do
         if test -d "$libssh2_dir"; then
-          libssh2_prefix_ldflags="${libssh2_prefix_ldflags}-L$libssh2_dir "
+          LDFLAGSPC="$LDFLAGSPC${LDFLAGSPC:+ }-L$libssh2_dir"
         fi
       done
-      LDFLAGS="$libssh2_prefix_ldflags$LDFLAGS"
+      if test -n "$LDFLAGSPC"; then
+        LDFLAGS="$LDFLAGSPC${LDFLAGS:+ }$LDFLAGS"
+      fi
       ;;
   esac
 
@@ -1006,7 +1008,7 @@ AC_DEFUN([LIBSSH2_LIB_HAVE_LINKFLAGS], [
   else
     CPPFLAGS="$libssh2_save_CPPFLAGS"
     LDFLAGS="$libssh2_save_LDFLAGS"
-    libssh2_prefix_ldflags=
+    LDFLAGSPC=
   fi
 ])
 
