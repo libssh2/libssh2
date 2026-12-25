@@ -35,11 +35,18 @@
 #include "libssh2_sftp.h"
 #include "sftp.h"
 #include "transport.h"
+#include "agent.h"
 
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>  /* for atoi() */
+
+#ifdef SSH2_AGENT_BACKEND_UNIX
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 static int test_ssh2_base64_decode(LIBSSH2_SESSION *session)
 {
@@ -995,6 +1002,172 @@ static LIBSSH2_RECV_FUNC(transport_feed_recv)
     return (ssize_t)len;
 }
 
+#ifdef SSH2_AGENT_BACKEND_UNIX
+static int fake_agent_io(int fd, unsigned char *buf, size_t len, int rd)
+{
+    while(len) {
+        ssize_t n = rd ? read(fd, buf, len) : write(fd, buf, len);
+        if(n <= 0)
+            return -1;
+        buf += n;
+        len -= (size_t)n;
+    }
+    return 0;
+}
+
+/* Answer requests on one connection, with a single sk-ssh-ed25519 key */
+static void fake_agent_serve(int fd, const unsigned char *blob,
+                             size_t blob_len)
+{
+    static const char method[] = "sk-ssh-ed25519@openssh.com";
+    unsigned char req[1024];
+    unsigned char rsp[256];
+    unsigned char sig[64];
+    unsigned char *s;
+    uint32_t len;
+
+    memset(sig, 0xaa, sizeof(sig));
+
+    for(;;) {
+        if(fake_agent_io(fd, req, 4, 1))
+            return;
+        len = ssh2_ntohu32(req);
+        if(len < 1 || len > sizeof(req) ||
+           fake_agent_io(fd, req, len, 1))
+            return;
+
+        s = rsp + 4;
+        if(req[0] == 11) {  /* SSH2_AGENTC_REQUEST_IDENTITIES */
+            *s++ = 12;
+            ssh2_store_u32(&s, 1);
+            ssh2_store_str(&s, blob, blob_len);
+            ssh2_store_str(&s, "sk", 2);
+        }
+        else if(req[0] == 13) {  /* SSH2_AGENTC_SIGN_REQUEST */
+            *s++ = 14;
+            ssh2_store_u32(&s, (uint32_t)(4 + strlen(method) +
+                                          4 + sizeof(sig) + 1 + 4));
+            ssh2_store_str(&s, method, strlen(method));
+            ssh2_store_str(&s, sig, sizeof(sig));
+            *s++ = 0x01;  /* flags: user presence */
+            ssh2_store_u32(&s, 42);  /* counter */
+        }
+        else
+            return;
+
+        len = (uint32_t)(s - rsp - 4);
+        s = rsp;
+        ssh2_store_u32(&s, len);
+        if(fake_agent_io(fd, rsp, len + 4, 0))
+            return;
+    }
+}
+
+/* the signature of a security key keeps its flags and counter */
+static int test_agent_sign_sk(LIBSSH2_SESSION *session)
+{
+    static const char method[] = "sk-ssh-ed25519@openssh.com";
+    static const unsigned char data[] = "data";
+    struct sockaddr_un sa;
+    struct libssh2_agent_publickey *identity = NULL;
+    unsigned char blob[128];
+    unsigned char key[32];
+    unsigned char *s = blob;
+    unsigned char *sig = NULL;
+    size_t sig_len = 0;
+    LIBSSH2_AGENT *agent = NULL;
+    char path[64];
+    pid_t pid;
+    int listener;
+    int rc;
+    int err = 0;
+
+    memset(key, 0x11, sizeof(key));
+    ssh2_store_str(&s, method, strlen(method));
+    ssh2_store_str(&s, key, sizeof(key));
+    ssh2_store_str(&s, "ssh:", 4);
+
+    snprintf(path, sizeof(path), "/tmp/libssh2-test-agent.%ld",
+             (long)getpid());
+    unlink(path);
+    memset(&sa, 0, sizeof(sa));
+    sa.sun_family = AF_UNIX;
+    memcpy(sa.sun_path, path, strlen(path) + 1);
+
+    listener = socket(AF_UNIX, SOCK_STREAM, 0);
+    if(listener < 0 ||
+       bind(listener, (struct sockaddr *)&sa, sizeof(sa)) ||
+       listen(listener, 1)) {
+        fprintf(stderr, "agent sign sk: cannot listen on %s\n", path);
+        if(listener >= 0)
+            close(listener);
+        unlink(path);
+        return 1;
+    }
+
+    pid = fork();
+    if(pid == 0) {
+        /* !checksrc! disable BANNEDFUNC 1 */
+        int fd = accept(listener, NULL, NULL);
+        if(fd >= 0) {
+            fake_agent_serve(fd, blob, (size_t)(s - blob));
+            close(fd);
+        }
+        _exit(0);
+    }
+    close(listener);
+    if(pid < 0) {
+        unlink(path);
+        return 1;
+    }
+
+    agent = libssh2_agent_init(session);
+    if(!agent) {
+        err++;
+        goto cleanup;
+    }
+    libssh2_agent_set_identity_path(agent, path);
+
+    if(libssh2_agent_connect(agent) ||
+       libssh2_agent_list_identities(agent) ||
+       libssh2_agent_get_identity(agent, &identity, NULL)) {
+        fprintf(stderr, "agent sign sk: no identity from fake agent\n");
+        err++;
+        goto cleanup;
+    }
+
+    rc = libssh2_agent_sign(agent, identity, &sig, &sig_len,
+                            data, sizeof(data) - 1,
+                            method, (unsigned int)strlen(method));
+    if(rc) {
+        fprintf(stderr, "agent sign sk: rc=%d\n", rc);
+        err++;
+        goto cleanup;
+    }
+
+    /* string signature, byte flags, uint32 counter */
+    if(sig_len != 4 + 64 + 1 + 4 ||
+       ssh2_ntohu32(sig) != 64 || sig[4] != 0xaa || sig[67] != 0xaa ||
+       sig[68] != 0x01 || ssh2_ntohu32(sig + 69) != 42) {
+        fprintf(stderr, "agent sign sk: bad signature (len %d)\n",
+                (int)sig_len);
+        err++;
+    }
+
+cleanup:
+    if(sig)
+        SSH2_FREE(session, sig);
+    if(agent) {
+        libssh2_agent_disconnect(agent);
+        libssh2_agent_free(agent);
+    }
+    waitpid(pid, NULL, 0);
+    unlink(path);
+
+    return err > 0;
+}
+#endif
+
 static int test_transport_empty_payload(void)
 {
     /* packet_length 5, padding_length 4: no room left for the message type */
@@ -1071,6 +1244,9 @@ int main(int argc, char *argv[])
 #endif
 
     rc |= test_transport_empty_payload();
+#ifdef SSH2_AGENT_BACKEND_UNIX
+    rc |= test_agent_sign_sk(session);
+#endif
 
     libssh2_session_free(session);
 
