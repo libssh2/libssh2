@@ -419,7 +419,6 @@ jobs:
             --location --proto-redir =https "https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-${MBEDTLS_VERSION_PREV}/mbedtls-${MBEDTLS_VERSION_PREV}.tar.bz2" --output pkg.bin
           sha256sum pkg.bin | tee /dev/stderr | grep -wF -- "${MBEDTLS_SHA256_PREV}" >/dev/null && tar -xjf pkg.bin && rm -f pkg.bin
           cd "mbedtls-${MBEDTLS_VERSION_PREV}"
-          export CC=gcc  # compiler warning promoted to error when using clang (as tested with 3.0.0/3.1.0)
           cmake -B . -G Ninja \
             -DENABLE_PROGRAMS=OFF \
             -DENABLE_TESTING=OFF \
