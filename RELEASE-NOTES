@@ -51,6 +51,9 @@ Deprecation notices:
 - ECC support with nistp256, nistp384, nistp521 curves is required
   for OpenSSL (and forks), mbedTLS and wolfSSL.
 
+- The mbedTLS backend no longer supports RSA keys (including host keys)
+  larger than 4096 bits, due to a limit in the mbedTLS PSA Crypto API.
+
 - This release drops support for Visual Studio 2008 and older.
   Requiring 2010 or newer (`_MSC_VER` >= 1600).
 

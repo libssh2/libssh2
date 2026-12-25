@@ -397,6 +397,7 @@ static int mbed_bn_random(ssh2_bn *bn, int bits, int top, int bottom)
     uint8_t *buf;
     size_t len;
     size_t i;
+    int ret;
 
     if(!bn || bits <= 0)
         return -1;
@@ -412,8 +413,11 @@ static int mbed_bn_random(ssh2_bn *bn, int bits, int top, int bottom)
         return -1;
     }
 
-    mbedtls_mpi_read_binary(bn, buf, len);
+    ret = mbedtls_mpi_read_binary(bn, buf, len);
+    ssh2_explicit_zero(buf, len);
     mbedtls_free(buf);
+    if(ret)
+        return -1;
 
     /* Zero unused bits above the most significant bit */
     for(i = (len * 8) - 1; (size_t)bits <= i; --i)
@@ -497,6 +501,7 @@ int ssh2_rsa_new(ssh2_rsa_ctx **rsa, LIBSSH2_SESSION *session,
                  const unsigned char *e2data, size_t e2len,
                  const unsigned char *coeffdata, size_t coefflen)
 {
+    int ret = -1;
     psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
     mbedtls_mpi mpi;
 
@@ -547,18 +552,20 @@ int ssh2_rsa_new(ssh2_rsa_ctx **rsa, LIBSSH2_SESSION *session,
     psa_set_key_type(&attr, ddata ? PSA_KEY_TYPE_RSA_KEY_PAIR
                                   : PSA_KEY_TYPE_RSA_PUBLIC_KEY);
     if(psa_import_key(&attr, p, buf + sizeof(buf) - p, *rsa) == PSA_SUCCESS)
-        return 0;
+        ret = 0;
 
 failed:
 
-    if(*rsa) {
+    if(ret && *rsa) {
         ssh2_rsa_free(*rsa, session);
         *rsa = NULL;
     }
 
     mbedtls_mpi_free(&mpi);
+    if(ddata)
+        ssh2_explicit_zero(buf, sizeof(buf));
 
-    return -1;
+    return ret;
 }
 
 int ssh2_rsa_new_priv(ssh2_rsa_ctx **rsa,
@@ -1042,6 +1049,7 @@ int ssh2_ecdh_gen_k(ssh2_bn **k, LIBSSH2_SESSION *session,
     }
 
     ms = mbedtls_mpi_read_binary(*k, shared_k, shared_k_len);
+    ssh2_explicit_zero(shared_k, sizeof(shared_k));
     if(ms == 0)
         return 0;
 
