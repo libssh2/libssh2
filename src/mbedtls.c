@@ -409,6 +409,7 @@ static int mbed_bn_random(ssh2_bn *bn, int bits, int top, int bottom)
         return -1;
 
     if(psa_generate_random(buf, len) != PSA_SUCCESS) {
+        ssh2_explicit_zero(buf, len);
         mbedtls_free(buf);
         return -1;
     }
