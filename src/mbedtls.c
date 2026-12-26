@@ -1044,6 +1044,7 @@ int ssh2_ecdh_gen_k(ssh2_bn **k, LIBSSH2_SESSION *session,
                                shared_k, sizeof(shared_k),
                                &shared_k_len);
     if(ps != PSA_SUCCESS) {
+        ssh2_explicit_zero(shared_k, sizeof(shared_k));
         ssh2_deb((session, LIBSSH2_TRACE_ERROR,
                   "ssh2_ecdh_gen_k(): psa_raw_key_agreement()->|%d|", ps));
         return -1;
