@@ -2972,11 +2972,10 @@ int ssh2_ecdsa_create_key(ssh2_ec_key **ec_ctx, LIBSSH2_SESSION *session,
 
     memcpy(*out_public_key_octal, octal_value, octal_len);
 
-    if(out_public_key_octal_len)
-        *out_public_key_octal_len = octal_len;
+    *out_public_key_octal_len = octal_len;
 #else
-    const EC_POINT *public_key = NULL;
-    const EC_GROUP *group = NULL;
+    const EC_POINT *public_key;
+    const EC_GROUP *group;
 
     /* create key */
     BN_CTX *bn_ctx = BN_CTX_new();
@@ -2987,6 +2986,7 @@ int ssh2_ecdsa_create_key(ssh2_ec_key **ec_ctx, LIBSSH2_SESSION *session,
     group = EC_KEY_get0_group(private_key);
 
     EC_KEY_generate_key(private_key);
+
     public_key = EC_KEY_get0_public_key(private_key);
 
     /* get length */
@@ -3008,18 +3008,14 @@ int ssh2_ecdsa_create_key(ssh2_ec_key **ec_ctx, LIBSSH2_SESSION *session,
     if(ec_ctx)
         *ec_ctx = private_key;
 
-    if(out_public_key_octal) {
-        *out_public_key_octal = SSH2_ALLOC(session, octal_len);
-        if(!*out_public_key_octal) {
-            ret = -1;
-            goto clean_exit;
-        }
-
-        memcpy(*out_public_key_octal, octal_value, octal_len);
+    *out_public_key_octal = SSH2_ALLOC(session, octal_len);
+    if(!*out_public_key_octal) {
+        ret = -1;
+        goto clean_exit;
     }
+    memcpy(*out_public_key_octal, octal_value, octal_len);
 
-    if(out_public_key_octal_len)
-        *out_public_key_octal_len = octal_len;
+    *out_public_key_octal_len = octal_len;
 #endif /* USE_OPENSSL_3 */
 
 clean_exit:
