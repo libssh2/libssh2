@@ -1999,6 +1999,9 @@ int ssh2_ecdsa_create_key(OUT ssh2_ecdsa_ctx **ec_ctx,
     if(!ec_ctx)
         return LIBSSH2_ERROR_INVAL;
 
+    *out_public_key_octal = NULL;
+    *out_public_key_octal_len = 0;
+
     *ec_ctx = SSH2_ALLOC(session, sizeof(ssh2_ecdsa_ctx));
     if(!*ec_ctx) {
         result = LIBSSH2_ERROR_ALLOC;
@@ -2017,28 +2020,23 @@ int ssh2_ecdsa_create_key(OUT ssh2_ecdsa_ctx **ec_ctx,
         goto cleanup;
     }
 
-    if(out_public_key_octal && out_public_key_octal_len) {
-        *out_public_key_octal = NULL;
-        *out_public_key_octal_len = 0;
+    status = BCryptFinalizeKeyPair(key_handle, 0);
+    if(!BCRYPT_SUCCESS(status)) {
+        result = ssh2_err(session, LIBSSH2_ERROR_PUBLICKEY_PROTOCOL,
+                          "Creating ECDH key pair failed");
+        goto cleanup;
+    }
 
-        status = BCryptFinalizeKeyPair(key_handle, 0);
-        if(!BCRYPT_SUCCESS(status)) {
-            result = ssh2_err(session, LIBSSH2_ERROR_PUBLICKEY_PROTOCOL,
-                              "Creating ECDH key pair failed");
-            goto cleanup;
-        }
-
-        result = wcng_uncompressed_point_from_publickey(
-            session,
-            curve,
-            key_handle,
-            out_public_key_octal,
-            out_public_key_octal_len);
-        if(result != LIBSSH2_ERROR_NONE) {
-            result = ssh2_err(session, LIBSSH2_ERROR_PUBLICKEY_PROTOCOL,
-                              "Exporting ECDH key pair failed");
-            goto cleanup;
-        }
+    result = wcng_uncompressed_point_from_publickey(
+        session,
+        curve,
+        key_handle,
+        out_public_key_octal,
+        out_public_key_octal_len);
+    if(result != LIBSSH2_ERROR_NONE) {
+        result = ssh2_err(session, LIBSSH2_ERROR_PUBLICKEY_PROTOCOL,
+                          "Exporting ECDH key pair failed");
+        goto cleanup;
     }
 
     (*ec_ctx)->curve = curve;

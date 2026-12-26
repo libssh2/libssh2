@@ -932,9 +932,6 @@ int ssh2_ecdsa_create_key(ssh2_ec_key **ec_ctx, LIBSSH2_SESSION *session,
                             mbedtls_ctr_drbg_random, &mbed_ctr_drbg))
         goto failed;
 
-    if(!out_public_key_octal || !out_public_key_octal_len)
-        return 0;
-
     plen = 2 * mbedtls_mpi_size(&(*ec_ctx)->MBEDTLS_PRIVATE(grp).P) + 1;
 
     *out_public_key_octal = SSH2_ALLOC(session, plen);
