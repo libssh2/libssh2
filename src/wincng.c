@@ -1996,7 +1996,7 @@ int ssh2_ecdsa_create_key(OUT ssh2_ecdsa_ctx **ec_ctx,
     if(!ssh2_wcng.hAlgECDH[curve])
         return LIBSSH2_ERROR_INVAL;
 
-    if(!ec_ctx || !out_public_key_octal || !out_public_key_octal_len)
+    if(!ec_ctx)
         return LIBSSH2_ERROR_INVAL;
 
     *out_public_key_octal = NULL;
