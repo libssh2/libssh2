@@ -3008,14 +3008,12 @@ int ssh2_ecdsa_create_key(ssh2_ec_key **ec_ctx, LIBSSH2_SESSION *session,
     if(ec_ctx)
         *ec_ctx = private_key;
 
-    if(out_public_key_octal) {
-        *out_public_key_octal = SSH2_ALLOC(session, octal_len);
-        if(!*out_public_key_octal) {
-            ret = -1;
-            goto clean_exit;
-        }
-        memcpy(*out_public_key_octal, octal_value, octal_len);
+    *out_public_key_octal = SSH2_ALLOC(session, octal_len);
+    if(!*out_public_key_octal) {
+        ret = -1;
+        goto clean_exit;
     }
+    memcpy(*out_public_key_octal, octal_value, octal_len);
 
     *out_public_key_octal_len = octal_len;
 #endif /* USE_OPENSSL_3 */
