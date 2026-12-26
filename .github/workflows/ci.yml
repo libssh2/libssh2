@@ -149,7 +149,7 @@ jobs:
             sha256sum pkg.bin | tee /dev/stderr | grep -wF -- "${OLD_CMAKE_SHA256_LINUX_ARM}" >/dev/null && tar -xzf pkg.bin && rm -f pkg.bin
             printf '%s' ~/cmake-"${OLD_CMAKE_VERSION}"-Linux-aarch64/bin/cmake > ~/old-cmake-path.txt
           else
-            brew install libgcrypt openssl mbedtls@3 wolfssl
+            brew install libgcrypt openssl mbedtls wolfssl
             cd ~
             curl --disable --fail --silent --show-error --connect-timeout 15 --max-time 60 --retry 3 --retry-connrefused \
               --location --proto-redir =https "https://github.com/Kitware/CMake/releases/download/v${OLD_CMAKE_VERSION}/cmake-${OLD_CMAKE_VERSION}-macos-universal.tar.gz" --output pkg.bin
@@ -181,7 +181,7 @@ jobs:
             export PKG_CONFIG_PATH; PKG_CONFIG_PATH="$(brew --prefix mbedtls@3)/lib/pkgconfig"
             export LDFLAGS; LDFLAGS="-Wl,-rpath,$(brew --prefix mbedtls@3)/lib"
           elif [[ "${MATRIX_IMAGE}" = *'macos'* ]]; then
-            export PKG_CONFIG_PATH; PKG_CONFIG_PATH="$(brew --prefix mbedtls@3)"/lib/pkgconfig
+            export PKG_CONFIG_PATH; PKG_CONFIG_PATH="$(brew --prefix mbedtls)"/lib/pkgconfig
           fi
           ./tests/cmake/test.sh find_package -DCRYPTO_BACKEND=mbedTLS
 
@@ -274,10 +274,10 @@ jobs:
       BORINGSSL_SHA256: 422f8e945310dfb2100521335623739108501440eb2ebdefc0bb68f060a695f6
       LIBRESSL_VERSION: 4.4.1
       LIBRESSL_SHA256: 290cdf1b53c086255dc302f118b98602a444e9ae6d11e9bfdd8c9b1b60aa3a22
-      MBEDTLS_VERSION: 3.6.8
-      MBEDTLS_SHA256: bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b
-      MBEDTLS_VERSION_PREV: 3.1.0
-      MBEDTLS_SHA256_PREV: b02df6f68dd1537e115a8497d5c173dc71edc55ad084756e57a30f951b725acd
+      MBEDTLS_VERSION: 4.3.0
+      MBEDTLS_SHA256: 1c87cba094cb40f097ebe0eba440a74939b71dab4e1d0d566bc90749ff381d18
+      MBEDTLS_VERSION_PREV: 3.6.8
+      MBEDTLS_SHA256_PREV: bc54b818e87f49c0b3281dd85d24adaede0e63b4e822e3fbd49c005a38b9595b
       OPENSSL_VERSION: 4.1.1
       OPENSSL_SHA256: cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62
       OPENSSL3_VERSION: 3.5.10
@@ -416,10 +416,9 @@ jobs:
         if: ${{ matrix.crypto == 'mbedTLS-prev' && !steps.cache-mbedtls-prev.outputs.cache-hit }}
         run: |
           curl --disable --fail --silent --show-error --connect-timeout 15 --max-time 120 --retry 6 --retry-connrefused \
-            --location --proto-redir =https "https://github.com/Mbed-TLS/mbedtls/archive/refs/tags/v${MBEDTLS_VERSION_PREV}.tar.gz" --output pkg.bin
-          sha256sum pkg.bin | tee /dev/stderr | grep -wF -- "${MBEDTLS_SHA256_PREV}" >/dev/null && tar -xzf pkg.bin && rm -f pkg.bin
+            --location --proto-redir =https "https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-${MBEDTLS_VERSION_PREV}/mbedtls-${MBEDTLS_VERSION_PREV}.tar.bz2" --output pkg.bin
+          sha256sum pkg.bin | tee /dev/stderr | grep -wF -- "${MBEDTLS_SHA256_PREV}" >/dev/null && tar -xjf pkg.bin && rm -f pkg.bin
           cd "mbedtls-${MBEDTLS_VERSION_PREV}"
-          export CC=gcc  # compiler warning promoted to error when using clang (as tested with 3.0.0/3.1.0)
           cmake -B . -G Ninja \
             -DENABLE_PROGRAMS=OFF \
             -DENABLE_TESTING=OFF \
@@ -561,6 +560,9 @@ jobs:
               options+=' -DCMAKE_C_STANDARD=90'
               cflags+=' -D_DEFAULT_SOURCE'  # for glibc ISO mode, in tests: popen(), pclose(), in examples: fileno(), tcsetattr()
             fi
+            if [[ "${MATRIX_CRYPTO}" = 'mbedTLS-'* ]]; then
+              options+=' -DENABLE_DEBUG_LOGGING=ON'
+            fi
             cmake -B bld -G Ninja ${options} $TOOLCHAIN_OPTION \
               -DCMAKE_C_FLAGS="${cflags}" \
               -DCMAKE_UNITY_BUILD=ON \
@@ -610,6 +612,9 @@ jobs:
         env:
           FIXTURE_CONTAINER_CMD: ${{ matrix.container || 'docker' }}
         run: |
+          if [[ "${MATRIX_CRYPTO}" = 'mbedTLS-'* ]]; then
+            export FIXTURE_TRACE_ALL_CONNECT=1  # try to close in on CI failures
+          fi
           if [ "${MATRIX_BUILD}" = 'CM' ]; then
             export OPENSSH_SERVER_IMAGE; OPENSSH_SERVER_IMAGE=ghcr.io/libssh2/ci_tests_openssh_server:$(git rev-parse --short=20 HEAD:tests/openssh_server)
             [ -d "$HOME"/usr ] && export LD_LIBRARY_PATH="$LD_LIBRARY_PATH:$HOME/usr/lib"
@@ -1081,6 +1086,10 @@ jobs:
           # configure: --with-crypto=openssl --with-libssl-prefix=/opt/homebrew/opt/libressl
             generate: -DCRYPTO_BACKEND=OpenSSL -DOPENSSL_ROOT_DIR=/opt/homebrew/opt/libressl
           - name: 'mbedTLS'
+            install: mbedtls
+            configure: --with-crypto=mbedtls --with-libmbedcrypto-prefix=/opt/homebrew
+            generate: -DCRYPTO_BACKEND=mbedTLS
+          - name: 'mbedTLS 3'
             install: mbedtls@3
           # configure: --with-crypto=mbedtls --with-libmbedcrypto-prefix=/opt/homebrew
             generate: -DCRYPTO_BACKEND=mbedTLS
@@ -1107,7 +1116,9 @@ jobs:
         env:
           MATRIX_GENERATE: '${{ matrix.build.generate }}'
         run: |
-          if [ "${MATRIX_INSTALL}" = 'mbedtls@3' ]; then
+          if [ "${MATRIX_INSTALL}" = 'mbedtls' ]; then
+            export PKG_CONFIG_PATH; PKG_CONFIG_PATH="$(brew --prefix mbedtls)"/lib/pkgconfig
+          elif [ "${MATRIX_INSTALL}" = 'mbedtls@3' ]; then
             export PKG_CONFIG_PATH; PKG_CONFIG_PATH="$(brew --prefix mbedtls@3)"/lib/pkgconfig
           fi
           cmake -B bld-cm -G Ninja ${MATRIX_GENERATE} \
@@ -1143,7 +1154,10 @@ jobs:
         env:
           MATRIX_CONFIGURE: '${{ matrix.build.configure }}'
         run: |
-          if [ "${MATRIX_INSTALL}" = 'mbedtls@3' ]; then
+          if [ "${MATRIX_INSTALL}" = 'mbedtls' ]; then
+            export CPPFLAGS; CPPFLAGS=-I"$(brew --prefix mbedtls)"/include
+            export LDFLAGS; LDFLAGS=-L"$(brew --prefix mbedtls)"/lib
+          elif [ "${MATRIX_INSTALL}" = 'mbedtls@3' ]; then
             export CPPFLAGS; CPPFLAGS=-I"$(brew --prefix mbedtls@3)"/include
             export LDFLAGS; LDFLAGS=-L"$(brew --prefix mbedtls@3)"/lib
           fi
