@@ -92,7 +92,7 @@
 #define LIBSSH2_BLOWFISH 0
 #define LIBSSH2_RC4 0
 #define LIBSSH2_CAST 0
-#if defined(PSA_WANT_KEY_TYPE_DES) && PSA_WANT_KEY_TYPE_DES
+#if defined(MBEDTLS_DES_C) && MBEDTLS_DES_C
 #define LIBSSH2_3DES 1
 #else
 #define LIBSSH2_3DES 0
