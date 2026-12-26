@@ -2949,8 +2949,7 @@ int ssh2_ecdsa_create_key(ssh2_ec_key **ec_ctx, LIBSSH2_SESSION *session,
     if(ec_ctx)
         *ec_ctx = private_key;
 
-    ret = EVP_PKEY_get_octet_string_param(private_key,
-                                          OSSL_PKEY_PARAM_PUB_KEY,
+    ret = EVP_PKEY_get_octet_string_param(private_key, OSSL_PKEY_PARAM_PUB_KEY,
                                           NULL, 0, &octal_len);
     if(ret <= 0)
         goto clean_exit;
@@ -2966,10 +2965,8 @@ int ssh2_ecdsa_create_key(ssh2_ec_key **ec_ctx, LIBSSH2_SESSION *session,
         goto clean_exit;
     }
 
-    ret = EVP_PKEY_get_octet_string_param(private_key,
-                                          OSSL_PKEY_PARAM_PUB_KEY,
-                                          octal_value, octal_len,
-                                          &octal_len);
+    ret = EVP_PKEY_get_octet_string_param(private_key, OSSL_PKEY_PARAM_PUB_KEY,
+                                          octal_value, octal_len, &octal_len);
     if(ret <= 0)
         goto clean_exit;
 
@@ -2977,8 +2974,8 @@ int ssh2_ecdsa_create_key(ssh2_ec_key **ec_ctx, LIBSSH2_SESSION *session,
 
     *out_public_key_octal_len = octal_len;
 #else
-    const EC_GROUP *group;
     const EC_POINT *public_key;
+    const EC_GROUP *group;
 
     /* create key */
     BN_CTX *bn_ctx = BN_CTX_new();
@@ -2986,10 +2983,10 @@ int ssh2_ecdsa_create_key(ssh2_ec_key **ec_ctx, LIBSSH2_SESSION *session,
         return -1;
 
     private_key = EC_KEY_new_by_curve_name(curve);
+    group = EC_KEY_get0_group(private_key);
 
     EC_KEY_generate_key(private_key);
 
-    group = EC_KEY_get0_group(private_key);
     public_key = EC_KEY_get0_public_key(private_key);
 
     /* get length */
