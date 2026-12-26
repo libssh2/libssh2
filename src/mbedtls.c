@@ -920,7 +920,7 @@ int ssh2_ecdsa_create_key(ssh2_ec_key **ec_ctx, LIBSSH2_SESSION *session,
                           size_t *out_public_key_octal_len,
                           ssh2_curve_type curve)
 {
-    size_t plen = 0;
+    size_t plen;
 
     *ec_ctx = SSH2_CALLOC(session, sizeof(mbedtls_ecp_keypair));
     if(!*ec_ctx)
@@ -932,8 +932,10 @@ int ssh2_ecdsa_create_key(ssh2_ec_key **ec_ctx, LIBSSH2_SESSION *session,
                             mbedtls_ctr_drbg_random, &mbed_ctr_drbg))
         goto failed;
 
-    plen = 2 * mbedtls_mpi_size(
-        &(*ec_ctx)->MBEDTLS_PRIVATE(grp).P) + 1;
+    if(!out_public_key_octal || !out_public_key_octal_len)
+        return 0;
+
+    plen = 2 * mbedtls_mpi_size(&(*ec_ctx)->MBEDTLS_PRIVATE(grp).P) + 1;
 
     *out_public_key_octal = SSH2_ALLOC(session, plen);
     if(!*out_public_key_octal)
@@ -946,13 +948,13 @@ int ssh2_ecdsa_create_key(ssh2_ec_key **ec_ctx, LIBSSH2_SESSION *session,
           out_public_key_octal_len, *out_public_key_octal, plen) == 0)
         return 0;
 
+    ssh2_zero_free(session, *out_public_key_octal, plen);
+    *out_public_key_octal = NULL;
+
 failed:
 
     ssh2_ecdsa_free(*ec_ctx, session);
     *ec_ctx = NULL;
-
-    ssh2_zero_free(session, *out_public_key_octal, plen);
-    *out_public_key_octal = NULL;
 
     return -1;
 }
