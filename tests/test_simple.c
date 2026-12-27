@@ -33,6 +33,7 @@
 
 #include "libssh2_priv.h"
 #include "libssh2_sftp.h"
+#include "agent.h"
 #include "sftp.h"
 #include "transport.h"
 
@@ -40,6 +41,12 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>  /* for atoi() */
+#ifdef SSH2_AGENT_BACKEND_UNIX
+#ifdef HAVE_UNISTD_H
+#include <unistd.h>
+#endif
+#include <fcntl.h>
+#endif
 
 static int test_ssh2_base64_decode(LIBSSH2_SESSION *session)
 {
@@ -993,6 +1000,217 @@ static int test_transport_empty_payload(void)
     return err > 0;
 }
 
+#ifdef SSH2_AGENT_BACKEND_UNIX
+static int test_agent_connect_fail_case(LIBSSH2_SESSION *session,
+                                        const char *path,
+                                        const char *expected_err,
+                                        int call_disconnect)
+{
+    LIBSSH2_AGENT *agent;
+    char *errmsg = NULL;
+    int probe;
+    int rc;
+    int err = 0;
+
+    agent = libssh2_agent_init(session);
+    if(!agent) {
+        fprintf(stderr, "agent connect fail: init failed\n");
+        return 1;
+    }
+
+    libssh2_agent_set_identity_path(agent, path);
+
+    rc = libssh2_agent_connect(agent);
+    if(rc != LIBSSH2_ERROR_AGENT_PROTOCOL) {
+        fprintf(stderr, "agent connect fail: connect rc=%d (want %d)\n",
+                rc, LIBSSH2_ERROR_AGENT_PROTOCOL);
+        libssh2_agent_free(agent);
+        return 1;
+    }
+
+    libssh2_session_last_error(session, &errmsg, NULL, 0);
+    if(!errmsg || strcmp(errmsg, expected_err)) {
+        fprintf(stderr, "agent connect fail: err='%s' (want '%s')\n",
+                errmsg ? errmsg : "(null)", expected_err);
+        err++;
+    }
+
+    /* Reuse the fd number released by the failed connect attempt */
+    probe = socket(AF_UNIX, SOCK_STREAM, 0);
+    if(probe < 0) {
+        fprintf(stderr, "agent connect fail: probe socket failed\n");
+        libssh2_agent_free(agent);
+        return 1;
+    }
+
+    rc = libssh2_agent_list_identities(agent);
+    if(rc != LIBSSH2_ERROR_BAD_USE) {
+        fprintf(stderr, "agent connect fail: list rc=%d (want %d)\n",
+                rc, LIBSSH2_ERROR_BAD_USE);
+        err++;
+    }
+
+    if(call_disconnect) {
+        rc = libssh2_agent_disconnect(agent);
+        if(rc) {
+            fprintf(stderr, "agent connect fail: disconnect rc=%d\n", rc);
+            err++;
+        }
+    }
+
+    libssh2_agent_free(agent);
+
+    if(fcntl(probe, F_GETFD) < 0) {
+        fprintf(stderr, "agent connect fail: probe fd was closed\n");
+        err++;
+    }
+    else
+        close(probe);
+
+    return err > 0;
+}
+
+static int test_agent_connect_fail_cleanup(LIBSSH2_SESSION *session)
+{
+    char long_path[1088];
+    int err = 0;
+
+    memset(long_path, 'a', sizeof(long_path) - 1);
+    long_path[sizeof(long_path) - 1] = '\0';
+
+    err |= test_agent_connect_fail_case(session,
+                                        "/nonexistent/libssh2-agent",
+                                        "failed connecting with agent", 0);
+    err |= test_agent_connect_fail_case(session,
+                                        "/nonexistent/libssh2-agent",
+                                        "failed connecting with agent", 1);
+    err |= test_agent_connect_fail_case(session, "",
+                                        "SSH_AUTH_SOCK path is empty", 0);
+    err |= test_agent_connect_fail_case(session, "",
+                                        "SSH_AUTH_SOCK path is empty", 1);
+    err |= test_agent_connect_fail_case(session, long_path,
+                                        "SSH_AUTH_SOCK path too long", 0);
+    err |= test_agent_connect_fail_case(session, long_path,
+                                        "SSH_AUTH_SOCK path too long", 1);
+
+    return err > 0;
+}
+
+#if !defined(__CYGWIN__) && !defined(__MSYS__)
+/* Cygwin/MSYS2 AF_UNIX connect() blocks waiting for accept() */
+static int test_agent_connect_double(LIBSSH2_SESSION *session)
+{
+    struct sockaddr_un s_un;
+    LIBSSH2_AGENT *agent;
+    const char *tmpdir;
+    unsigned long pid;
+    int listener;
+    int len;
+    int rc;
+    int err = 0;
+
+    listener = socket(AF_UNIX, SOCK_STREAM, 0);
+    if(listener < 0) {
+        fprintf(stderr, "agent double connect: socket failed\n");
+        return 1;
+    }
+
+    memset(&s_un, 0, sizeof(s_un));
+    s_un.sun_family = AF_UNIX;
+    tmpdir = getenv("TMPDIR");
+    if(!tmpdir || !*tmpdir)
+        tmpdir = "/tmp";
+#ifdef HAVE_UNISTD_H
+    pid = (unsigned long)getpid();
+#else
+    pid = 0;
+#endif
+    len = snprintf(s_un.sun_path, sizeof(s_un.sun_path),
+                   "%s/libssh2-agent-%lu.sock", tmpdir, pid);
+    if(len < 0 || (size_t)len >= sizeof(s_un.sun_path)) {
+        len = snprintf(s_un.sun_path, sizeof(s_un.sun_path),
+                       "/tmp/libssh2-agent-%lu.sock", pid);
+    }
+    if(len < 0 || (size_t)len >= sizeof(s_un.sun_path)) {
+        fprintf(stderr, "agent double connect: socket path too long\n");
+        close(listener);
+        return 1;
+    }
+
+    remove(s_un.sun_path);
+    if(bind(listener, (struct sockaddr *)&s_un, sizeof(s_un))) {
+        fprintf(stderr, "agent double connect: bind failed\n");
+        close(listener);
+        return 1;
+    }
+    if(listen(listener, 4)) {
+        fprintf(stderr, "agent double connect: listen failed\n");
+        close(listener);
+        remove(s_un.sun_path);
+        return 1;
+    }
+
+    agent = libssh2_agent_init(session);
+    if(!agent) {
+        fprintf(stderr, "agent double connect: init failed\n");
+        close(listener);
+        remove(s_un.sun_path);
+        return 1;
+    }
+
+    libssh2_agent_set_identity_path(agent, s_un.sun_path);
+
+    rc = libssh2_agent_connect(agent);
+    if(rc) {
+        fprintf(stderr, "agent double connect: 1st connect rc=%d\n", rc);
+        err++;
+    }
+
+    /* Connecting again while already connected must fail without leaking */
+    rc = libssh2_agent_connect(agent);
+    if(rc != LIBSSH2_ERROR_BAD_USE) {
+        fprintf(stderr,
+                "agent double connect: 2nd connect rc=%d (want %d)\n",
+                rc, LIBSSH2_ERROR_BAD_USE);
+        err++;
+    }
+
+    rc = libssh2_agent_disconnect(agent);
+    if(rc) {
+        fprintf(stderr, "agent double connect: 1st disconnect rc=%d\n", rc);
+        err++;
+    }
+
+    rc = libssh2_agent_list_identities(agent);
+    if(rc != LIBSSH2_ERROR_BAD_USE) {
+        fprintf(stderr,
+                "agent double connect: post-disconnect list rc=%d (want %d)\n",
+                rc, LIBSSH2_ERROR_BAD_USE);
+        err++;
+    }
+
+    /* After disconnecting, connecting again on the same handle must work */
+    rc = libssh2_agent_connect(agent);
+    if(rc) {
+        fprintf(stderr, "agent double connect: reconnect rc=%d\n", rc);
+        err++;
+    }
+
+    rc = libssh2_agent_disconnect(agent);
+    if(rc) {
+        fprintf(stderr, "agent double connect: 2nd disconnect rc=%d\n", rc);
+        err++;
+    }
+
+    libssh2_agent_free(agent);
+    close(listener);
+    remove(s_un.sun_path);
+
+    return err > 0;
+}
+#endif
+#endif
+
 int main(int argc, char *argv[])
 {
     LIBSSH2_SESSION *session;
@@ -1031,6 +1249,12 @@ int main(int argc, char *argv[])
 #endif
 
     rc |= test_transport_empty_payload();
+#ifdef SSH2_AGENT_BACKEND_UNIX
+    rc |= test_agent_connect_fail_cleanup(session);
+#if !defined(__CYGWIN__) && !defined(__MSYS__)
+    rc |= test_agent_connect_double(session);
+#endif
+#endif
 
     libssh2_session_free(session);
 
