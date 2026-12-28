@@ -262,6 +262,7 @@ static SSH2_INLINE int packet_x11_open(
     /* 17 = packet_type(1) + channel(4) + reason(4) + descr(4) + lang(4) */
     size_t packet_len = 17 + strlen(X11FwdUnAvil);
     unsigned char *p;
+    unsigned char *shost;
     LIBSSH2_CHANNEL *channel = x11open_state->channel;
     int rc;
 
@@ -408,15 +409,27 @@ static SSH2_INLINE int packet_x11_open(
             /* Link the channel into the session */
             ssh2_list_add(&session->channels, &channel->node);
 
+            /* The callback may read from the transport, for example by
+               freeing the channel. Done with this packet: reset the state
+               that describes it, or that read hands the same channel open
+               to ssh2_packet_add() again. The caller still owns and frees
+               the payload. */
+            shost = x11open_state->shost;
+            x11open_state->shost = NULL;
+            x11open_state->channel = NULL;
+            x11open_state->state = ssh2_NB_state_idle;
+            session->packet.payload = NULL;
+            session->packet.total_num = 0;
+            session->fullpacket_state = ssh2_NB_state_idle;
+            session->packAdd_state = ssh2_NB_state_idle;
+
             /*
              * Pass control to the callback, they may turn right around and
              * free the channel, or actually use it
              */
-            SSH2_X11_OPEN(channel, (char *)x11open_state->shost,
-                          x11open_state->sport);
+            SSH2_X11_OPEN(channel, (char *)shost, x11open_state->sport);
 
-            SSH2_SAFEFREE(session, x11open_state->shost);
-            x11open_state->state = ssh2_NB_state_idle;
+            SSH2_FREE(session, shost);
             return 0;
         }
     }
@@ -568,17 +581,22 @@ static SSH2_INLINE int packet_authagent_open(
             /* Link the channel into the session */
             ssh2_list_add(&session->channels, &channel->node);
 
-            /* mess with stuff so we do not keep reading the same packet
-               over and over */
+            /* The callback may read from the transport: reset the state
+               that describes this packet, or that read hands the same
+               channel open to ssh2_packet_add() again. The caller still
+               owns and frees the payload. */
+            authagent_state->channel = NULL;
+            authagent_state->state = ssh2_NB_state_idle;
+            session->packet.payload = NULL;
             session->packet.total_num = 0;
             session->fullpacket_state = ssh2_NB_state_idle;
+            session->packAdd_state = ssh2_NB_state_idle;
 
             /* Pass control to the callback, they may turn right around and
                and free the channel, or actually use it */
 
             SSH2_AUTHAGENT(channel);
 
-            authagent_state->state = ssh2_NB_state_idle;
             return 0;
         }
     }
