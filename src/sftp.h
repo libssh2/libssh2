@@ -93,9 +93,9 @@ struct _LIBSSH2_SFTP_HANDLE {
 
             /* 'data' is used by sftp_read() and is allocated data that has
                been received already from the server but was not returned to
-               the caller yet. It is of size 'data_len' and 'data_left is the
-               number of bytes not yet returned, counted from the end of the
-               buffer. */
+               the caller yet. 'data_len' is where the data ends inside the
+               buffer and 'data_left' is the number of bytes not yet
+               returned, counted back from there. */
             unsigned char *data;
             size_t data_len;
             size_t data_left;
