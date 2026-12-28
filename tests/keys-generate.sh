@@ -14,7 +14,7 @@ rm -f openssh_server/*_key
 rm -f openssh_server/*_key-cert.pub
 
 ssh-keygen -t rsa     -b 2048 -N ''          -m PEM     -C ''                             -f 'openssh_server/ssh_host_rsa_key'
-ssh-keygen -t ecdsa   -b  256 -N ''          -m PEM     -C ''                             -f 'openssh_server/ssh_host_ecdsa_key'
+ssh-keygen -t ecdsa   -b  384 -N ''          -m PEM     -C ''                             -f 'openssh_server/ssh_host_ecdsa_key'
 ssh-keygen -t ed25519         -N ''          -m RFC4716 -C ''                             -f 'openssh_server/ssh_host_ed25519_key'
 ssh-keygen -t mldsa44-ed25519 -N ''          -m RFC4716 -C ''                             -f 'openssh_server/ssh_host_mldsa44-ed25519_key'
 
@@ -26,7 +26,7 @@ rm -f keys/id_*
 
 # host CAs
 ssh-keygen -t rsa     -b 2048 -N ''          -m RFC4716 -C 'ca_host_rsa'                  -f 'keys/ca_host_rsa'
-ssh-keygen -t ecdsa   -b  256 -N ''          -m RFC4716 -C 'ca_host_ecdsa'                -f 'keys/ca_host_ecdsa'
+ssh-keygen -t ecdsa   -b  384 -N ''          -m RFC4716 -C 'ca_host_ecdsa'                -f 'keys/ca_host_ecdsa'
 ssh-keygen -t ed25519         -N ''          -m RFC4716 -C 'ca_host_ed25519'              -f 'keys/ca_host_ed25519'
 ssh-keygen -t mldsa44-ed25519 -N ''          -m RFC4716 -C 'ca_host_mldsa44-ed25519'      -f 'keys/ca_host_mldsa44-ed25519'
 
