@@ -993,6 +993,231 @@ static int test_transport_empty_payload(void)
     return err > 0;
 }
 
+struct kbdint_test_ctx {
+    LIBSSH2_SESSION *session;
+    unsigned char rx[256];
+    size_t rx_len;
+    size_t rx_pos;
+    int send_calls;
+    int fail_send_at;
+    int eagain_send_at;
+    int cb_calls;
+};
+
+static int kbdint_append_packet(struct kbdint_test_ctx *ctx,
+                                const unsigned char *payload,
+                                size_t payload_len)
+{
+    size_t pad = 8 - ((5 + payload_len) % 8);
+    size_t pkt_len;
+
+    if(pad < 4)
+        pad += 8;
+    pkt_len = 1 + payload_len + pad;
+
+    if(ctx->rx_len + 4 + pkt_len > sizeof(ctx->rx))
+        return 1;
+
+    ssh2_htonu32(&ctx->rx[ctx->rx_len], (uint32_t)pkt_len);
+    ctx->rx[ctx->rx_len + 4] = (unsigned char)pad;
+    memcpy(&ctx->rx[ctx->rx_len + 5], payload, payload_len);
+    memset(&ctx->rx[ctx->rx_len + 5 + payload_len], 0, pad);
+    ctx->rx_len += 4 + pkt_len;
+
+    return 0;
+}
+
+static LIBSSH2_SEND_FUNC(kbdint_test_send)
+{
+    struct kbdint_test_ctx *ctx = (struct kbdint_test_ctx *)(*abstract);
+
+    (void)socket;
+    (void)buffer;
+    (void)flags;
+
+    ctx->send_calls++;
+    if(ctx->fail_send_at && ctx->send_calls == ctx->fail_send_at)
+        return -EIO;
+    if(ctx->eagain_send_at && ctx->send_calls == ctx->eagain_send_at)
+        return -EAGAIN;
+
+    return (ssize_t)length;
+}
+
+static LIBSSH2_RECV_FUNC(kbdint_test_recv)
+{
+    struct kbdint_test_ctx *ctx = (struct kbdint_test_ctx *)(*abstract);
+    size_t avail = ctx->rx_len - ctx->rx_pos;
+    size_t len = SSH2_MIN(length, avail);
+
+    (void)socket;
+    (void)flags;
+
+    if(!len)
+        return -EAGAIN;
+
+    memcpy(buffer, &ctx->rx[ctx->rx_pos], len);
+    ctx->rx_pos += len;
+
+    return (ssize_t)len;
+}
+
+static LIBSSH2_USERAUTH_KBDINT_RESPONSE_FUNC(kbdint_test_response_cb)
+{
+    struct kbdint_test_ctx *ctx = (struct kbdint_test_ctx *)(*abstract);
+    int i;
+
+    (void)name;
+    (void)name_len;
+    (void)instruction;
+    (void)instruction_len;
+    (void)prompts;
+
+    ctx->cb_calls++;
+    for(i = 0; i < num_prompts; i++) {
+        responses[i].text = SSH2_ALLOC(ctx->session, 3);
+        if(responses[i].text) {
+            memcpy(responses[i].text, "ok", 3);
+            responses[i].length = 2;
+        }
+    }
+}
+
+static LIBSSH2_SESSION *kbdint_test_init(struct kbdint_test_ctx *ctx)
+{
+    LIBSSH2_SESSION *session;
+
+    memset(ctx, 0, sizeof(*ctx));
+    session = libssh2_session_init_ex(NULL, NULL, NULL, ctx);
+    if(!session)
+        return NULL;
+
+    ctx->session = session;
+    session->send_cb = kbdint_test_send;
+    session->recv_cb = kbdint_test_recv;
+    session->socket_state = SSH2_SOCKET_CONNECTED;
+    libssh2_session_set_blocking(session, 0);
+
+    return session;
+}
+
+static int test_userauth_kbdint_multiround_error(void)
+{
+    /* Valid SSH_MSG_USERAUTH_INFO_REQUEST: empty name/instruction/lang,
+       one prompt ("p") with echo disabled. */
+    static const unsigned char info_req_valid[] = {
+        SSH_MSG_USERAUTH_INFO_REQUEST,
+        0, 0, 0, 0,
+        0, 0, 0, 0,
+        0, 0, 0, 0,
+        0, 0, 0, 1,
+        0, 0, 0, 1, 'p', 0
+    };
+    /* Truncated SSH_MSG_USERAUTH_INFO_REQUEST (shorter than 17 bytes). */
+    static const unsigned char info_req_bad[] = {
+        SSH_MSG_USERAUTH_INFO_REQUEST, 0, 0, 0
+    };
+    static const unsigned char auth_success[] = {
+        SSH_MSG_USERAUTH_SUCCESS
+    };
+    struct kbdint_test_ctx ctx;
+    LIBSSH2_SESSION *session;
+    int rc;
+    int err = 0;
+
+    /* Malformed second INFO_REQUEST must fail immediately instead of
+       continuing on to the next packet. */
+    session = kbdint_test_init(&ctx);
+    if(!session)
+        return 1;
+    if(kbdint_append_packet(&ctx, info_req_valid, sizeof(info_req_valid)) ||
+       kbdint_append_packet(&ctx, info_req_bad, sizeof(info_req_bad)) ||
+       kbdint_append_packet(&ctx, auth_success, sizeof(auth_success))) {
+        libssh2_session_free(session);
+        return 1;
+    }
+
+    rc = libssh2_userauth_keyboard_interactive_ex(session, "user", 4,
+                                                  kbdint_test_response_cb);
+    if(rc != -1 ||
+       libssh2_session_last_errno(session) != LIBSSH2_ERROR_BUFFER_TOO_SMALL ||
+       libssh2_userauth_authenticated(session) ||
+       session->userauth_kybd_state != ssh2_NB_state_idle ||
+       ctx.cb_calls != 1) {
+        fprintf(stderr,
+                "kbdint round2 decode fail: rc=%d errno=%d auth=%d "
+                "state=%d cb=%d\n",
+                rc, libssh2_session_last_errno(session),
+                libssh2_userauth_authenticated(session),
+                (int)session->userauth_kybd_state, ctx.cb_calls);
+        err++;
+    }
+    libssh2_session_free(session);
+
+    /* Transport send failure on round 2 must fail immediately instead of
+       looping back to wait for more server packets. */
+    session = kbdint_test_init(&ctx);
+    if(!session)
+        return 1;
+    ctx.fail_send_at = 3;
+    if(kbdint_append_packet(&ctx, info_req_valid, sizeof(info_req_valid)) ||
+       kbdint_append_packet(&ctx, info_req_valid, sizeof(info_req_valid))) {
+        libssh2_session_free(session);
+        return 1;
+    }
+
+    rc = libssh2_userauth_keyboard_interactive_ex(session, "user", 4,
+                                                  kbdint_test_response_cb);
+    if(rc != -1 ||
+       libssh2_session_last_errno(session) != LIBSSH2_ERROR_SOCKET_SEND ||
+       session->userauth_kybd_state != ssh2_NB_state_idle ||
+       ctx.cb_calls != 2) {
+        fprintf(stderr,
+                "kbdint round2 send fail: rc=%d errno=%d state=%d cb=%d\n",
+                rc, libssh2_session_last_errno(session),
+                (int)session->userauth_kybd_state, ctx.cb_calls);
+        err++;
+    }
+    libssh2_session_free(session);
+
+    /* Valid two-round exchange with EAGAIN on round 2 still works. */
+    session = kbdint_test_init(&ctx);
+    if(!session)
+        return 1;
+    ctx.eagain_send_at = 3;
+    if(kbdint_append_packet(&ctx, info_req_valid, sizeof(info_req_valid)) ||
+       kbdint_append_packet(&ctx, info_req_valid, sizeof(info_req_valid)) ||
+       kbdint_append_packet(&ctx, auth_success, sizeof(auth_success))) {
+        libssh2_session_free(session);
+        return 1;
+    }
+
+    rc = libssh2_userauth_keyboard_interactive_ex(session, "user", 4,
+                                                  kbdint_test_response_cb);
+    if(rc != LIBSSH2_ERROR_EAGAIN) {
+        fprintf(stderr, "kbdint round2 eagain: first rc=%d (want %d)\n",
+                rc, LIBSSH2_ERROR_EAGAIN);
+        err++;
+    }
+    else {
+        rc = libssh2_userauth_keyboard_interactive_ex(session, "user", 4,
+                                                      kbdint_test_response_cb);
+        if(rc || !libssh2_userauth_authenticated(session) ||
+           session->userauth_kybd_state != ssh2_NB_state_idle ||
+           ctx.cb_calls != 2) {
+            fprintf(stderr,
+                    "kbdint round2 eagain: retry rc=%d auth=%d "
+                    "state=%d cb=%d\n",
+                    rc, libssh2_userauth_authenticated(session),
+                    (int)session->userauth_kybd_state, ctx.cb_calls);
+            err++;
+        }
+    }
+    libssh2_session_free(session);
+
+    return err > 0;
+}
+
 int main(int argc, char *argv[])
 {
     LIBSSH2_SESSION *session;
@@ -1031,6 +1256,7 @@ int main(int argc, char *argv[])
 #endif
 
     rc |= test_transport_empty_payload();
+    rc |= test_userauth_kbdint_multiround_error();
 
     libssh2_session_free(session);
 

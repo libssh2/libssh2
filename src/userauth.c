@@ -2078,12 +2078,14 @@ cleanup:
             SSH2_SAFEFREE(session, session->userauth_kybd_auth_name);
         if(session->userauth_kybd_auth_instruction)
             SSH2_SAFEFREE(session, session->userauth_kybd_auth_instruction);
+        session->userauth_kybd_num_prompts = 0;
 
         if(session->userauth_kybd_auth_failure) {
             session->userauth_kybd_state = ssh2_NB_state_idle;
             return -1;
         }
 
+        session->userauth_kybd_auth_failure = 1;
         session->userauth_kybd_state = ssh2_NB_state_sent;
     }
 }
