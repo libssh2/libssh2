@@ -243,11 +243,11 @@ int ssh2_dsa_new(ssh2_dsa_ctx **dsa, LIBSSH2_SESSION *session,
 #endif
 
 #if LIBSSH2_RSA
-static int gcrypt_rsa_new_openssh_priv(ssh2_rsa_ctx **rsa,
-                                       LIBSSH2_SESSION *session,
-                                       const char *filename,
-                                       const char *blob, size_t blob_len,
-                                       const char *passphrase)
+static int lgcr_rsa_new_openssh_priv(ssh2_rsa_ctx **rsa,
+                                     LIBSSH2_SESSION *session,
+                                     const char *filename,
+                                     const char *blob, size_t blob_len,
+                                     const char *passphrase)
 {
     struct string_buf *decrypted = NULL;
     unsigned char *n, *e, *d, *p, *q, *coeff;
@@ -293,8 +293,8 @@ int ssh2_rsa_new_priv(ssh2_rsa_ctx **rsa,
                          filename, blob, blob_len, passphrase,
                          &data, &datalen, NULL);
     if(ret)
-        return gcrypt_rsa_new_openssh_priv(rsa, session, filename,
-                                           blob, blob_len, passphrase);
+        return lgcr_rsa_new_openssh_priv(rsa, session, filename,
+                                         blob, blob_len, passphrase);
 
     save_data = data;
     save_datalen = datalen;
