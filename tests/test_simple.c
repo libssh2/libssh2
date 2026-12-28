@@ -993,6 +993,181 @@ static int test_transport_empty_payload(void)
     return err > 0;
 }
 
+static unsigned char disconnect_wire[1024];
+static size_t disconnect_wire_len;
+static size_t disconnect_wire_limit;
+
+static LIBSSH2_SEND_FUNC(test_disconnect_wire_send)
+{
+    size_t avail;
+
+    (void)socket;
+    (void)flags;
+    (void)abstract;
+
+    if(disconnect_wire_len >= disconnect_wire_limit)
+        return -EAGAIN;
+
+    avail = disconnect_wire_limit - disconnect_wire_len;
+    if(avail > sizeof(disconnect_wire) - disconnect_wire_len)
+        avail = sizeof(disconnect_wire) - disconnect_wire_len;
+    if(length > avail)
+        length = avail;
+    if(!length)
+        return -EAGAIN;
+
+    memcpy(&disconnect_wire[disconnect_wire_len], buffer, length);
+    disconnect_wire_len += length;
+
+    return (ssize_t)length;
+}
+
+static int check_disconnect_wire_packet(size_t offset,
+                                        const unsigned char *want,
+                                        size_t want_len,
+                                        const char *label)
+{
+    uint32_t pkt_len;
+    unsigned char pad_len;
+    size_t payload_len;
+
+    if(offset + 5 > disconnect_wire_len) {
+        fprintf(stderr, "%s: truncated wire header\n", label);
+        return 1;
+    }
+
+    pkt_len = ssh2_ntohu32(&disconnect_wire[offset]);
+    pad_len = disconnect_wire[offset + 4];
+    if(offset + 4 + pkt_len != disconnect_wire_len ||
+       pkt_len <= (uint32_t)pad_len + 1) {
+        fprintf(stderr, "%s: malformed wire packet (len=%lu pad=%u)\n",
+                label, (unsigned long)pkt_len, (unsigned int)pad_len);
+        return 1;
+    }
+
+    payload_len = (size_t)pkt_len - pad_len - 1;
+    if(payload_len != want_len ||
+       (want && memcmp(&disconnect_wire[offset + 5], want, want_len))) {
+        fprintf(stderr, "%s: payload len=%lu (want %lu)\n",
+                label, (unsigned long)payload_len, (unsigned long)want_len);
+        return 1;
+    }
+
+    return 0;
+}
+
+static int test_session_disconnect_eagain_lang(void)
+{
+    static const unsigned char dummy[] = {
+        SSH_MSG_IGNORE, 0, 0, 0, 2, 'h', 'i'
+    };
+    static const unsigned char want_pending[] = {
+        SSH_MSG_DISCONNECT,
+        0, 0, 0, SSH_DISCONNECT_BY_APPLICATION,
+        0, 0, 0, 3, 'b', 'y', 'e',
+        0, 0, 0, 2, 'e', 'n'
+    };
+    static const unsigned char want_partial[] = {
+        SSH_MSG_DISCONNECT,
+        0, 0, 0, SSH_DISCONNECT_PROTOCOL_ERROR,
+        0, 0, 0, 3, 'e', 'r', 'r',
+        0, 0, 0, 5, 'e', 'n', '-', 'U', 'S'
+    };
+    char max_descr[257];
+    char max_lang[257];
+    LIBSSH2_SESSION *session;
+    size_t disc_off;
+    int rc;
+    int err = 0;
+
+    session = libssh2_session_init();
+    if(!session)
+        return 1;
+
+    session->send_cb = test_disconnect_wire_send;
+    libssh2_session_set_blocking(session, 0);
+
+    /* Leave an earlier packet partially sent so disconnect returns EAGAIN
+       before building its wire frame. */
+    disconnect_wire_len = 0;
+    disconnect_wire_limit = 4;
+    rc = ssh2_transport_send(session, dummy, sizeof(dummy), NULL, 0);
+    if(rc != LIBSSH2_ERROR_EAGAIN) {
+        fprintf(stderr, "disconnect eagain: setup rc=%d (want %d)\n",
+                rc, LIBSSH2_ERROR_EAGAIN);
+        err++;
+    }
+
+    rc = libssh2_session_disconnect_ex(session, SSH_DISCONNECT_BY_APPLICATION,
+                                       "bye", "en");
+    if(rc != LIBSSH2_ERROR_EAGAIN) {
+        fprintf(stderr, "disconnect eagain: first call rc=%d (want %d)\n",
+                rc, LIBSSH2_ERROR_EAGAIN);
+        err++;
+    }
+
+    /* Finish flushing the earlier packet, then retry disconnect. */
+    disconnect_wire_limit = sizeof(disconnect_wire);
+    rc = ssh2_transport_send(session, dummy, sizeof(dummy), NULL, 0);
+    if(rc) {
+        fprintf(stderr, "disconnect eagain: flush rc=%d (want 0)\n", rc);
+        err++;
+    }
+
+    disc_off = disconnect_wire_len;
+    rc = libssh2_session_disconnect_ex(session, SSH_DISCONNECT_BY_APPLICATION,
+                                       "bye", "en");
+    if(rc) {
+        fprintf(stderr, "disconnect eagain: retry rc=%d (want 0)\n", rc);
+        err++;
+    }
+    err |= check_disconnect_wire_packet(disc_off, want_pending,
+                                        sizeof(want_pending),
+                                        "disconnect eagain pending");
+
+    /* Exercise a direct partial write of the disconnect packet itself. */
+    disconnect_wire_len = 0;
+    disconnect_wire_limit = 8;
+    rc = libssh2_session_disconnect_ex(session, SSH_DISCONNECT_PROTOCOL_ERROR,
+                                       "err", "en-US");
+    if(rc != LIBSSH2_ERROR_EAGAIN) {
+        fprintf(stderr, "disconnect partial: first call rc=%d (want %d)\n",
+                rc, LIBSSH2_ERROR_EAGAIN);
+        err++;
+    }
+
+    disconnect_wire_limit = sizeof(disconnect_wire);
+    rc = libssh2_session_disconnect_ex(session, SSH_DISCONNECT_PROTOCOL_ERROR,
+                                       "err", "en-US");
+    if(rc) {
+        fprintf(stderr, "disconnect partial: retry rc=%d (want 0)\n", rc);
+        err++;
+    }
+    err |= check_disconnect_wire_packet(0, want_partial,
+                                        sizeof(want_partial),
+                                        "disconnect eagain partial");
+
+    /* Verify maximum 256-byte description and 256-byte language tag fit. */
+    memset(max_descr, 'd', 256);
+    max_descr[256] = '\0';
+    memset(max_lang, 'l', 256);
+    max_lang[256] = '\0';
+    disconnect_wire_len = 0;
+    disconnect_wire_limit = sizeof(disconnect_wire);
+    rc = libssh2_session_disconnect_ex(session, SSH_DISCONNECT_BY_APPLICATION,
+                                       max_descr, max_lang);
+    if(rc) {
+        fprintf(stderr, "disconnect max len: rc=%d (want 0)\n", rc);
+        err++;
+    }
+    err |= check_disconnect_wire_packet(0, NULL, 256 + 256 + 13,
+                                        "disconnect max len");
+
+    libssh2_session_free(session);
+
+    return err > 0;
+}
+
 int main(int argc, char *argv[])
 {
     LIBSSH2_SESSION *session;
@@ -1031,6 +1206,7 @@ int main(int argc, char *argv[])
 #endif
 
     rc |= test_transport_empty_payload();
+    rc |= test_session_disconnect_eagain_lang();
 
     libssh2_session_free(session);
 

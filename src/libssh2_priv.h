@@ -839,7 +839,7 @@ struct _LIBSSH2_SESSION {
 
     /* State variables used in libssh2_session_disconnect_ex() */
     ssh2_NB_states disconnect_state;
-    unsigned char disconnect_data[256 + 13];
+    unsigned char disconnect_data[256 + 256 + 13];
     size_t disconnect_data_len;
 
     /* State variables used in ssh2_packet_add() */

@@ -1078,11 +1078,12 @@ static int session_disconnect(LIBSSH2_SESSION *session, int reason,
                               const char *description,
                               const char *lang)
 {
-    unsigned char *s;
-    size_t descr_len = 0, lang_len = 0;
     int rc;
 
     if(session->disconnect_state == ssh2_NB_state_idle) {
+        unsigned char *s;
+        size_t descr_len = 0, lang_len = 0;
+
         ssh2_deb((session, LIBSSH2_TRACE_TRANS,
                   "Disconnecting: reason=%d, desc=%s, lang=%s", reason,
                   description ? description : "(null)",
@@ -1102,22 +1103,20 @@ static int session_disconnect(LIBSSH2_SESSION *session, int reason,
                             "too long language string");
 
         /* 13 = packet_type(1) + reason code(4) + descr_len(4) + lang_len(4) */
-        session->disconnect_data_len = descr_len + 13;
+        session->disconnect_data_len = descr_len + lang_len + 13;
 
         s = session->disconnect_data;
 
         *(s++) = SSH_MSG_DISCONNECT;
         ssh2_store_u32(&s, reason);
         ssh2_store_str(&s, description, descr_len);
-        /* store length only, lang is sent separately */
-        ssh2_store_u32(&s, (uint32_t)lang_len);
+        ssh2_store_str(&s, lang, lang_len);
 
         session->disconnect_state = ssh2_NB_state_created;
     }
 
     rc = ssh2_transport_send(session, session->disconnect_data,
-                             session->disconnect_data_len,
-                             (const unsigned char *)lang, lang_len);
+                             session->disconnect_data_len, NULL, 0);
     if(rc == LIBSSH2_ERROR_EAGAIN)
         return rc;
 
