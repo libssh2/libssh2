@@ -993,6 +993,244 @@ static int test_transport_empty_payload(void)
     return err > 0;
 }
 
+/* The string_buf readers must refuse a declared length that runs past the end
+   of the buffer. Every one of these refusals was reached by the test suite
+   but never taken, so none of them had ever been exercised. The cursor
+   checks pin down where a failed read leaves the buffer: ssh2_get_u32()
+   consumes the four length octets before the length itself is checked. */
+static int test_ssh2_string_buf_rejects(void)
+{
+    unsigned char over_end[] = { 0x00, 0x00, 0x00, 0x02, 'x' };
+    unsigned char huge_len[] = { 0xff, 0xff, 0xff, 0xff, 'x' };
+    unsigned char short_len[] = { 0x00, 0x00, 0x00 };
+    unsigned char zero_bn[] = { 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00 };
+    unsigned char match_ok[] = { 0x00, 0x00, 0x00, 0x02, 'o', 'k' };
+    unsigned char zero_tail[] = { 0x00, 0x00, 0x00, 0x08, 0x00, 0x00 };
+    unsigned char match_cut[] = { 0x00, 0x00, 0x00, 0x03, 'x' };
+    struct string_buf buf;
+    unsigned char *uptr = NULL;
+    unsigned char byte = 0;
+    char *cptr = NULL;
+    size_t len = 0;
+    int err = 0;
+
+    /* A NULL buffer is refused instead of dereferenced */
+    if(ssh2_get_chars(NULL, &cptr, &len) != -1) {
+        fprintf(stderr, "string_buf: get_chars(NULL) was accepted\n");
+        err++;
+    }
+
+    /* The four length octets are not all there */
+    buf.data = short_len;
+    buf.dataptr = short_len;
+    buf.len = sizeof(short_len);
+    if(ssh2_get_chars(&buf, &cptr, &len) != -1 || buf.dataptr != buf.data) {
+        fprintf(stderr, "string_buf: short length prefix was accepted\n");
+        err++;
+    }
+
+    /* A single octet read from a buffer with nothing left in it */
+    buf.data = short_len;
+    buf.dataptr = short_len + sizeof(short_len);
+    buf.len = sizeof(short_len);
+    if(ssh2_get_byte(&buf, &byte) != -1) {
+        fprintf(stderr, "string_buf: get_byte past the end was accepted\n");
+        err++;
+    }
+
+    /* Declared length one octet longer than what is left */
+    buf.data = over_end;
+    buf.dataptr = over_end;
+    buf.len = sizeof(over_end);
+    if(ssh2_get_chars(&buf, &cptr, &len) != -1 ||
+       buf.dataptr != buf.data + 4) {
+        fprintf(stderr, "string_buf: get_chars over the end was accepted\n");
+        err++;
+    }
+
+    /* Declared length 0xFFFFFFFF, which also overflows a 32-bit sum */
+    buf.data = huge_len;
+    buf.dataptr = huge_len;
+    buf.len = sizeof(huge_len);
+    if(ssh2_get_chars(&buf, &cptr, &len) != -1) {
+        fprintf(stderr, "string_buf: 0xFFFFFFFF length was accepted\n");
+        err++;
+    }
+
+    /* ssh2_match_string() refuses the same over-long declared length */
+    buf.data = over_end;
+    buf.dataptr = over_end;
+    buf.len = sizeof(over_end);
+    if(ssh2_match_string(&buf, "x") != -1) {
+        fprintf(stderr, "string_buf: match_string over the end accepted\n");
+        err++;
+    }
+
+    /* A string that is all there but differs in content */
+    buf.data = match_ok;
+    buf.dataptr = match_ok;
+    buf.len = sizeof(match_ok);
+    if(ssh2_match_string(&buf, "no") != -1) {
+        fprintf(stderr, "string_buf: match_string content differs\n");
+        err++;
+    }
+
+    /* ... and one that differs in length only */
+    buf.data = match_ok;
+    buf.dataptr = match_ok;
+    buf.len = sizeof(match_ok);
+    if(ssh2_match_string(&buf, "okay") != -1) {
+        fprintf(stderr, "string_buf: match_string length mismatch accepted\n");
+        err++;
+    }
+
+    /* A declared length of three with one octet left, compared against a
+       three-character string: without the length check the comparison below
+       would read two octets past the end of the buffer */
+    buf.data = match_cut;
+    buf.dataptr = match_cut;
+    buf.len = sizeof(match_cut);
+    if(ssh2_match_string(&buf, "xyz") != -1) {
+        fprintf(stderr, "string_buf: match_string cut short accepted\n");
+        err++;
+    }
+
+    /* ssh2_get_bignum_bytes() refuses a short length prefix */
+    buf.data = short_len;
+    buf.dataptr = short_len;
+    buf.len = sizeof(short_len);
+    if(ssh2_get_bignum_bytes(&buf, &uptr, &len) != -1 ||
+       buf.dataptr != buf.data) {
+        fprintf(stderr, "string_buf: bignum short length prefix accepted\n");
+        err++;
+    }
+
+    /* ... and a declared length longer than what is left */
+    buf.data = over_end;
+    buf.dataptr = over_end;
+    buf.len = sizeof(over_end);
+    if(ssh2_get_bignum_bytes(&buf, &uptr, &len) != -1) {
+        fprintf(stderr, "string_buf: bignum over the end accepted\n");
+        err++;
+    }
+
+    /* A declared length longer than what is left, where every remaining octet
+       is zero: without the length check the leading-zero trim below would
+       walk off the end of the buffer looking for a non-zero octet */
+    buf.data = zero_tail;
+    buf.dataptr = zero_tail;
+    buf.len = sizeof(zero_tail);
+    if(ssh2_get_bignum_bytes(&buf, &uptr, &len) != -1) {
+        fprintf(stderr, "string_buf: bignum over the end, zero tail\n");
+        err++;
+    }
+
+    /* An all-zero bignum trims to length zero yet consumes every octet */
+    buf.data = zero_bn;
+    buf.dataptr = zero_bn;
+    buf.len = sizeof(zero_bn);
+    uptr = NULL;
+    len = 1;
+    if(ssh2_get_bignum_bytes(&buf, &uptr, &len) || len ||
+       !ssh2_eob(&buf)) {
+        fprintf(stderr, "string_buf: all-zero bignum len=%lu\n",
+                (unsigned long)len);
+        err++;
+    }
+
+    return err > 0;
+}
+
+/* ssh2_str_number() refuses a leading non-digit with -1 and a value that
+   would pass 'max' with -2. Neither refusal had a test, and the low-'max'
+   path (max < base) had never been entered at all: every caller in the tree
+   passes a 'max' of 99 or more. Leaving 'nump' at zero on refusal is part of
+   the contract the SCP and SFTP parsers lean on. */
+static int test_ssh2_str_number_rejects(void)
+{
+    static const struct {
+        const char *line;
+        libssh2_int64_t max;
+        int base;
+        int expected;
+        libssh2_int64_t num;
+    } tests[] = {
+        /* nothing that could start a number */
+        { "x1",      99, 10, -1,   0 },
+        { "",        99, 10, -1,   0 },
+        { "-1",      99, 10, -1,   0 },
+        { " 1",      99, 10, -1,   0 },
+        { "8",       99,  8, -1,   0 },  /* 8 is not an octal digit */
+        /* past 'max' on the general path */
+        { "100",     99, 10, -2,   0 },
+        { "7777",   511,  8, -2,   0 },
+        /* past 'max' on the low-'max' path */
+        { "9",        5, 10, -2,   0 },
+        /* accepted, for contrast with the two above */
+        { "99",      99, 10,  0,  99 },
+        { "0644",   511,  8,  0, 420 },  /* 0644 octal == 420 */
+        { "5",        5, 10,  0,   5 }
+    };
+    size_t i;
+    int err = 0;
+
+    for(i = 0; i < SSH2_ARRAYSIZE(tests); i++) {
+        const char *p = tests[i].line;
+        libssh2_int64_t num = -1;
+        int rc = ssh2_str_number(&p, &num, tests[i].max, tests[i].base);
+        if(rc != tests[i].expected || num != tests[i].num) {
+            fprintf(stderr, "str_number case %lu (\"%s\"): rc=%d num=%ld "
+                            "(want rc=%d num=%ld)\n",
+                    (unsigned long)i, tests[i].line, rc, (long)num,
+                    tests[i].expected, (long)tests[i].num);
+            err++;
+        }
+    }
+
+    return err > 0;
+}
+
+/* A base64 body whose valid characters leave one dangling sextet cannot be
+   turned into whole octets, and ssh2_base64_decode() says so. That refusal
+   had no test either, nor had the empty input to ssh2_base64_encode(). */
+static int test_ssh2_base64_rejects(LIBSSH2_SESSION *session)
+{
+    const char *trailing = "Z";          /* one sextet, no octet */
+    const char *padded = "Zm5vcmQ=@@!Z"; /* 8 valid chars, junk skipped */
+    char sentinel[] = "not null";
+    char *data = sentinel;
+    char *out = sentinel;
+    size_t datalen = 1;
+    int err = 0;
+
+    if(ssh2_base64_decode(session, &data, &datalen, trailing,
+                          strlen(trailing)) != LIBSSH2_ERROR_INVAL ||
+       data || datalen) {
+        fprintf(stderr, "base64: dangling sextet accepted (data=%p len=%lu)\n",
+                (void *)data, (unsigned long)datalen);
+        err++;
+    }
+
+    /* Characters outside the alphabet are skipped, not counted */
+    data = NULL;
+    datalen = 0;
+    if(ssh2_base64_decode(session, &data, &datalen, padded, strlen(padded)) ||
+       datalen != 6 || memcmp(data, "fnord", 5)) {
+        fprintf(stderr, "base64: skipped-character decode len=%lu\n",
+                (unsigned long)datalen);
+        err++;
+    }
+    free(data);
+
+    /* Nothing to encode is refused with a zero length and a NULL buffer */
+    if(ssh2_base64_encode(session, "x", 0, &out) != 0 || out) {
+        fprintf(stderr, "base64: empty encode returned a buffer\n");
+        err++;
+    }
+
+    return err > 0;
+}
+
 int main(int argc, char *argv[])
 {
     LIBSSH2_SESSION *session;
@@ -1013,10 +1251,13 @@ int main(int argc, char *argv[])
     }
 
     rc = test_ssh2_base64_decode(session);
+    rc |= test_ssh2_base64_rejects(session);
     rc |= test_knownhost_ipv6(session);
     rc |= test_knownhost_check_raw_key(session);
     rc |= test_ssh2_dh_validate();
     rc |= test_ssh2_bn_from_bin();
+    rc |= test_ssh2_string_buf_rejects();
+    rc |= test_ssh2_str_number_rejects();
     rc |= test_ssh2_scp_parse_c_fields();
     rc |= test_ssh2_pem_decode_indefinite();
     rc |= test_sftp_mkdir_resume_fail_cleanup();
