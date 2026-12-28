@@ -14,8 +14,9 @@ static const char *EXPECTED_RSA_HOSTKEY =
     "gkIIbCU1A31+4ExvcIVoxLQw/aTSbw==";
 
 static const char *EXPECTED_ECDSA_HOSTKEY =
-    "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBC+/syyeKJD9dC2ZH"
-    "9Q7iJGReR4YM3rUCMsSynkyXojdfSClGCMY7JvWlt30ESjYvxoTfSRGx6WvaqYK/vPoYQ4=";
+    "AAAAE2VjZHNhLXNoYTItbmlzdHAzODQAAAAIbmlzdHAzODQAAABhBFu57owltkH3tjy9l"
+    "Mf373ssUZChB+EdIQll9W0ZJQJj6RU23W7jW00DVf1MOd6sidSD9SrBB9yHUQEUH5n8mz"
+    "6QT+Aj7hoA3uZ+PL4JxFRiBA0fJrfVYuLFlU0o8JeQSg==";
 
 static const char *EXPECTED_ED25519_HOSTKEY =
     "AAAAC3NzaC1lZDI1NTE5AAAAIO7Dhx/ox7Xoi/sg2GrR7j2x5NxvTGKnMH3wifd6UPCx";
@@ -33,14 +34,14 @@ static const char *EXPECTED_RSA_SHA256_HASH_DIGEST =
 
 #if LIBSSH2_MD5
 static const char *EXPECTED_ECDSA_MD5_HASH_DIGEST =
-    "0402E4D897580BBC911379CBD88BCD3D";
+    "46E1F07376880B4F01E9EBD5B3E60F20";
 #endif
 
 static const char *EXPECTED_ECDSA_SHA1_HASH_DIGEST =
-    "12FDAD1E3B31B10BABB00F2A8D1B9A62C326BD2F";
+    "6FFD5470E0DAB4B345FD20558A653A9E67E515A8";
 
 static const char *EXPECTED_ECDSA_SHA256_HASH_DIGEST =
-    "56FCD975B166C3F0342D0036E44C311A86C0EAE40713B53FC776369BAE7F5264";
+    "73228E51CAF334AADCCADC8770594186455ACAAE27A16A0F995BA0480BC961F3";
 
 static const char *EXPECTED_ED25519_SHA256_HASH_DIGEST =
     "35578310E5AAE18186B89DD547C879550EE4534108BAEF87AC25CD5E37468B65";
@@ -133,12 +134,12 @@ int test(LIBSSH2_SESSION *session)
             return 1;
         }
     }
-    else if(SSH2_IS_LITERAL(hostkey_str, len_str, "ecdsa-sha2-nistp256")) {
+    else if(SSH2_IS_LITERAL(hostkey_str, len_str, "ecdsa-sha2-nistp384")) {
 
-        if(type != LIBSSH2_HOSTKEY_TYPE_ECDSA_256) {
+        if(type != LIBSSH2_HOSTKEY_TYPE_ECDSA_384) {
             fprintf(stderr,
                     "libssh2_session_hostkey() type mismatch %.*s != %d\n",
-                    (int)len_str, hostkey_str, LIBSSH2_HOSTKEY_TYPE_ECDSA_256);
+                    (int)len_str, hostkey_str, LIBSSH2_HOSTKEY_TYPE_ECDSA_384);
             return 1;
         }
 
