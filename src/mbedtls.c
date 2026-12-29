@@ -257,7 +257,7 @@ int ssh2_cipher_crypt(ssh2_cipher_ctx *ctx, SSH2_CIPHER_T(algo),
     /* Non-GCM algorithms: use standard cipher API */
     osize = blocksize + mbedtls_cipher_get_block_size(&ctx->u.cipher);
 
-    output = mbedtls_calloc(osize, sizeof(char));
+    output = calloc(osize, sizeof(unsigned char));
     if(output) {
         olen = 0;
         finish_olen = 0;
@@ -275,8 +275,8 @@ int ssh2_cipher_crypt(ssh2_cipher_ctx *ctx, SSH2_CIPHER_T(algo),
         }
 
         if(osize)
-            ssh2_explicit_zero(output, osize * sizeof(char));
-        mbedtls_free(output);
+            ssh2_explicit_zero(output, osize * sizeof(unsigned char));
+        free(output);
     }
     else
         ret = -1;
@@ -363,7 +363,7 @@ ssh2_bn *ssh2_bn_init(void)
 {
     ssh2_bn *bignum;
 
-    bignum = mbedtls_calloc(1, sizeof(ssh2_bn));
+    bignum = malloc(sizeof(ssh2_bn));
     if(bignum)
         mbedtls_mpi_init(bignum);
 
@@ -374,7 +374,7 @@ void ssh2_bn_free(ssh2_bn *bn)
 {
     if(bn) {
         mbedtls_mpi_free(bn);
-        mbedtls_free(bn);
+        free(bn);
     }
 }
 
@@ -404,19 +404,19 @@ static int mbed_bn_random(ssh2_bn *bn, int bits, int top, int bottom)
 
     len = (bits + 7) >> 3;
 
-    buf = mbedtls_calloc(1, len);
+    buf = calloc(1, len);
     if(!buf)
         return -1;
 
     if(psa_generate_random(buf, len) != PSA_SUCCESS) {
         ssh2_explicit_zero(buf, len);
-        mbedtls_free(buf);
+        free(buf);
         return -1;
     }
 
     ret = mbedtls_mpi_read_binary(bn, buf, len);
     ssh2_explicit_zero(buf, len);
-    mbedtls_free(buf);
+    free(buf);
     if(ret)
         return -1;
 
