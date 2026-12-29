@@ -1105,9 +1105,9 @@ jobs:
             --disable-dependency-tracking --disable-examples-build \
             --with-crypto=mbedtls --with-libmbedcrypto-prefix=/opt/homebrew \
             || { cat bld-am-mbedtls/config.log 2>/dev/null; false; }
-          make -C bld-am-mbedtls -j4 V=1
-          make -C bld-am-mbedtls check V=1 || { cat bld-am-mbedtls/tests/*.log; false; }
-          make -C bld-am-mbedtls V=1 examples
+          make -j4 V=1
+          make check V=1 || { cat bld-am-mbedtls/tests/*.log; false; }
+          make V=1 examples
 
       - name: 'CM mbedTLS'
         run: |
