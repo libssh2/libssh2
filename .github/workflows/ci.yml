@@ -1071,7 +1071,7 @@ jobs:
         run: du -sh .; echo; du -sh -t 250KB ./*; echo; du -h -t 250KB bld
 
   build_macos:
-    name: "macOS (${{ matrix.build.name }})"
+    name: 'macOS'
     runs-on: macos-latest
     timeout-minutes: 10
     env:
@@ -1100,7 +1100,8 @@ jobs:
         run: |
           export CPPFLAGS; CPPFLAGS=-I"$(brew --prefix mbedtls)"/include
           export LDFLAGS; LDFLAGS=-L"$(brew --prefix mbedtls)"/lib
-          mkdir bld-am-mbedtls && cd bld-am-mbedtls && ../configure --enable-option-checking=fatal --enable-werror --enable-debug --with-libz --disable-docker-tests --disable-sshd-tests \
+          mkdir bld-am-mbedtls && cd bld-am-mbedtls
+          ../configure --enable-option-checking=fatal --enable-werror --enable-debug --with-libz --disable-docker-tests --disable-sshd-tests \
             --disable-dependency-tracking --disable-examples-build \
             --with-crypto=mbedtls --with-libmbedcrypto-prefix=/opt/homebrew \
             || { cat bld-am-mbedtls/config.log 2>/dev/null; false; }
@@ -1130,7 +1131,8 @@ jobs:
 
       - name: 'AM OpenSSL 4'
         run: |
-          mkdir bld-am-openssl && cd bld-am-openssl && ../configure --enable-option-checking=fatal --enable-werror --enable-debug --with-libz --disable-docker-tests --disable-sshd-tests \
+          mkdir bld-am-openssl && cd bld-am-openssl
+          ../configure --enable-option-checking=fatal --enable-werror --enable-debug --with-libz --disable-docker-tests --disable-sshd-tests \
             --disable-dependency-tracking --disable-examples-build \
             --with-crypto=openssl --with-libssl-prefix=/opt/homebrew/opt/openssl@4 CFLAGS=-std=c90 \
             || { cat bld-am-openssl/config.log 2>/dev/null; false; }
@@ -1150,7 +1152,8 @@ jobs:
 
       - name: 'AM wolfSSL'
         run: |
-          mkdir bld-am-wolfssl && cd bld-am-wolfssl && ../configure --enable-option-checking=fatal --enable-werror --enable-debug --with-libz --disable-docker-tests --disable-sshd-tests \
+          mkdir bld-am-wolfssl && cd bld-am-wolfssl
+          ../configure --enable-option-checking=fatal --enable-werror --enable-debug --with-libz --disable-docker-tests --disable-sshd-tests \
             --disable-dependency-tracking --disable-examples-build \
             --with-crypto=wolfssl --with-libwolfssl-prefix=/opt/homebrew \
             || { cat bld-am-wolfssl/config.log 2>/dev/null; false; }
