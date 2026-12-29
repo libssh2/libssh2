@@ -119,7 +119,7 @@ static int publickey_packet_send(LIBSSH2_PUBLICKEY *pkey,
 
     while(*sent < packet_len) {
         ssize_t rc = ssh2_channel_write(channel, 0,
-                                        (const char *)packet + *sent,
+                                        packet + *sent,
                                         packet_len - *sent);
         if(rc == LIBSSH2_ERROR_EAGAIN)
             return (int)rc;
