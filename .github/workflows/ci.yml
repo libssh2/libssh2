@@ -618,7 +618,7 @@ jobs:
           if [ "${MATRIX_BUILD}" = 'CM' ]; then
             export OPENSSH_SERVER_IMAGE; OPENSSH_SERVER_IMAGE=ghcr.io/libssh2/ci_tests_openssh_server:$(git rev-parse --short=20 HEAD:tests/openssh_server)
             [ -d "$HOME"/usr ] && export LD_LIBRARY_PATH="$LD_LIBRARY_PATH:$HOME/usr/lib"
-            ctest --build-dir bld --parallel 10 -VV --output-on-failure
+            ctest --test-dir bld --parallel 10 -VV --output-on-failure
           else
             make -C bld check V=1 || { cat bld/tests/*.log; false; }
           fi
@@ -798,7 +798,7 @@ jobs:
         run: PATH="/usr/bin:$(cygpath ${SYSTEMROOT})/System32"; cmake --build bld-cm
       - name: 'CM tests'
         timeout-minutes: 5
-        run: PATH="/usr/bin:$(cygpath ${SYSTEMROOT})/System32"; ctest --build-dir bld-cm --parallel 10 -VV --output-on-failure
+        run: PATH="/usr/bin:$(cygpath ${SYSTEMROOT})/System32"; ctest --test-dir bld-cm --parallel 10 -VV --output-on-failure
       - name: 'CM build examples'
         run: PATH="/usr/bin:$(cygpath ${SYSTEMROOT})/System32"; cmake --build bld-cm --target libssh2-examples-build
 
@@ -965,7 +965,7 @@ jobs:
         run: |
           if [ "${MATRIX_BUILD}" = 'CM' ]; then
             if [ "${MATRIX_TEST}" != 'uwp' ]; then  # UWP missing 'msvcr120_app.dll', fails with exit code 0xc0000135
-              ctest --build-dir bld --parallel 10 -VV --output-on-failure
+              ctest --test-dir bld --parallel 10 -VV --output-on-failure
             fi
           else
             make -C bld check V=1 || { cat bld/tests/*.log; false; }
@@ -1062,7 +1062,7 @@ jobs:
         # UWP binaries require a CRT DLL that is not found. Static CRT not supported.
         if: ${{ matrix.arch != 'arm64' && matrix.plat != 'uwp' }}
         timeout-minutes: 10
-        run: ctest --build-dir bld --parallel 10 -VV -C "${MATRIX_TYPE}" --output-on-failure
+        run: ctest --test-dir bld --parallel 10 -VV -C "${MATRIX_TYPE}" --output-on-failure
 
       - name: 'build examples'
         run: cmake --build bld --config "${MATRIX_TYPE}" --parallel 5 --target libssh2-examples-build
@@ -1090,7 +1090,7 @@ jobs:
             -DCRYPTO_BACKEND=OpenSSL -DOPENSSL_ROOT_DIR=/opt/homebrew/opt/libressl \
             || { cat bld-cm-libressl/CMakeFiles/CMakeConfigureLog.yaml 2>/dev/null; false; }
           cmake --build bld-cm-libressl --verbose
-          ctest --build-dir bld-cm-libressl --parallel 8 -VV --output-on-failure
+          ctest --test-dir bld-cm-libressl --parallel 8 -VV --output-on-failure
           cmake --build bld-cm-libressl --verbose --target libssh2-examples-build
 
       - name: 'AM autoreconf'
@@ -1116,7 +1116,7 @@ jobs:
             -DCRYPTO_BACKEND=mbedTLS \
             || { cat bld-cm-mbedtls/CMakeFiles/CMakeConfigureLog.yaml 2>/dev/null; false; }
           cmake --build bld-cm-mbedtls --verbose
-          ctest --build-dir bld-cm-mbedtls --parallel 8 -VV --output-on-failure
+          ctest --test-dir bld-cm-mbedtls --parallel 8 -VV --output-on-failure
           cmake --build bld-cm-mbedtls --verbose --target libssh2-examples-build
 
       - name: 'CM mbedTLS 3'
@@ -1126,7 +1126,7 @@ jobs:
             -DCRYPTO_BACKEND=mbedTLS \
             || { cat bld-cm-mbedtls3/CMakeFiles/CMakeConfigureLog.yaml 2>/dev/null; false; }
           cmake --build bld-cm-mbedtls3 --verbose
-          ctest --build-dir bld-cm-mbedtls3 --parallel 8 -VV --output-on-failure
+          ctest --test-dir bld-cm-mbedtls3 --parallel 8 -VV --output-on-failure
           cmake --build bld-cm-mbedtls3 --verbose --target libssh2-examples-build
 
       - name: 'AM OpenSSL 4'
@@ -1147,7 +1147,7 @@ jobs:
             -DCRYPTO_BACKEND=OpenSSL -DOPENSSL_ROOT_DIR=/opt/homebrew/opt/openssl@4 -DCMAKE_C_STANDARD=90 \
             || { cat bld-cm-openssl/CMakeFiles/CMakeConfigureLog.yaml 2>/dev/null; false; }
           cmake --build bld-cm-openssl --verbose
-          ctest --build-dir bld-cm-openssl --parallel 8 -VV --output-on-failure
+          ctest --test-dir bld-cm-openssl --parallel 8 -VV --output-on-failure
           cmake --build bld-cm-openssl --verbose --target libssh2-examples-build
 
       - name: 'AM wolfSSL'
