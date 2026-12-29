@@ -55,7 +55,6 @@
 #  error "ECDH/ECDSA with nistp256, nistp384, nistp521 curves is required"
 #endif
 
-#include <mbedtls/platform.h>
 #include <psa/crypto_config.h>
 #include <psa/crypto.h>
 #if MBEDTLS_VERSION_NUMBER < 0x04000000
