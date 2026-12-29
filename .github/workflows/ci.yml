@@ -1076,114 +1076,87 @@ jobs:
     timeout-minutes: 10
     env:
       MAKEFLAGS: -j 4
-      MATRIX_INSTALL: '${{ matrix.build.install }}'
-    strategy:
-      fail-fast: false
-      matrix:
-        build:
-          - name: 'LibreSSL'
-            install: libressl
-          # configure: --with-crypto=openssl --with-libssl-prefix=/opt/homebrew/opt/libressl
-            generate: -DCRYPTO_BACKEND=OpenSSL -DOPENSSL_ROOT_DIR=/opt/homebrew/opt/libressl
-          - name: 'mbedTLS'
-            install: mbedtls
-            configure: --with-crypto=mbedtls --with-libmbedcrypto-prefix=/opt/homebrew
-            generate: -DCRYPTO_BACKEND=mbedTLS
-          - name: 'mbedTLS 3'
-            install: mbedtls@3
-          # configure: --with-crypto=mbedtls --with-libmbedcrypto-prefix=/opt/homebrew
-            generate: -DCRYPTO_BACKEND=mbedTLS
-          - name: 'OpenSSL 4'
-            install: openssl@4
-            configure: --with-crypto=openssl --with-libssl-prefix=/opt/homebrew/opt/openssl@4 CFLAGS=-std=c90
-            generate: -DCRYPTO_BACKEND=OpenSSL -DOPENSSL_ROOT_DIR=/opt/homebrew/opt/openssl@4 -DCMAKE_C_STANDARD=90
-          - name: 'wolfSSL'
-            install: wolfssl
-            configure: --with-crypto=wolfssl --with-libwolfssl-prefix=/opt/homebrew
-          # generate: -DCRYPTO_BACKEND=wolfSSL
     steps:
       - name: 'install packages'
-        env:
-          INSTALL_PACKAGES: ${{ matrix.build.configure && 'automake libtool' || '' }}
-        run: brew install ${INSTALL_PACKAGES} ${MATRIX_INSTALL}
+        run: brew install automake libtool libressl mbedtls mbedtls@3 openssl@4 wolfssl
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: 'CM configure'
-        if: ${{ matrix.build.generate }}
-        env:
-          MATRIX_GENERATE: '${{ matrix.build.generate }}'
+      - name: 'CM LibreSSL'
         run: |
-          if [ "${MATRIX_INSTALL}" = 'mbedtls' ]; then
-            export PKG_CONFIG_PATH; PKG_CONFIG_PATH="$(brew --prefix mbedtls)"/lib/pkgconfig
-          elif [ "${MATRIX_INSTALL}" = 'mbedtls@3' ]; then
-            export PKG_CONFIG_PATH; PKG_CONFIG_PATH="$(brew --prefix mbedtls@3)"/lib/pkgconfig
-          fi
-          cmake -B bld-cm -G Ninja ${MATRIX_GENERATE} \
-            -DCMAKE_UNITY_BUILD=ON \
-            -DENABLE_WERROR=ON \
-            -DENABLE_DEBUG_LOGGING=ON \
-            -DENABLE_ZLIB_COMPRESSION=ON \
-            -DRUN_DOCKER_TESTS=OFF \
-            -DRUN_SSHD_TESTS=OFF
-
-      - name: 'CM configure log'
-        if: ${{ matrix.build.generate && !cancelled() }}
-        run: cat bld-cm/CMakeFiles/CMakeConfigureLog.yaml 2>/dev/null || true
-      - name: 'CM libssh2_config.h'
-        if: ${{ matrix.build.generate }}
-        run: echo '::group::raw'; cat bld-cm/src/libssh2_config.h || true; echo '::endgroup::'; grep -F '#define' bld-cm/src/libssh2_config.h | sort || true
-      - name: 'CM build'
-        if: ${{ matrix.build.generate }}
-        run: cmake --build bld-cm --verbose
-      - name: 'CM tests'
-        if: ${{ matrix.build.generate }}
-        timeout-minutes: 10
-        run: cd bld-cm && ctest --parallel 8 -VV --output-on-failure
-      - name: 'CM build examples'
-        if: ${{ matrix.build.generate }}
-        run: cmake --build bld-cm --verbose --target libssh2-examples-build
+          cmake -B bld-cm-libressl -G Ninja -DCMAKE_UNITY_BUILD=ON -DENABLE_WERROR=ON -DENABLE_DEBUG_LOGGING=ON -DENABLE_ZLIB_COMPRESSION=ON -DRUN_DOCKER_TESTS=OFF -DRUN_SSHD_TESTS=OFF \
+            -DCRYPTO_BACKEND=OpenSSL -DOPENSSL_ROOT_DIR=/opt/homebrew/opt/libressl \
+            || { cat bld-cm-libressl/CMakeFiles/CMakeConfigureLog.yaml 2>/dev/null; false; }
+          cmake --build bld-cm-libressl --verbose
+          cd bld-cm-libressl && ctest --parallel 8 -VV --output-on-failure
+          cmake --build bld-cm-libressl --verbose --target libssh2-examples-build
 
       - name: 'AM autoreconf'
-        if: ${{ matrix.build.configure }}
         run: autoreconf -fi
-      - name: 'AM configure'
-        if: ${{ matrix.build.configure }}
-        env:
-          MATRIX_CONFIGURE: '${{ matrix.build.configure }}'
-        run: |
-          if [ "${MATRIX_INSTALL}" = 'mbedtls' ]; then
-            export CPPFLAGS; CPPFLAGS=-I"$(brew --prefix mbedtls)"/include
-            export LDFLAGS; LDFLAGS=-L"$(brew --prefix mbedtls)"/lib
-          elif [ "${MATRIX_INSTALL}" = 'mbedtls@3' ]; then
-            export CPPFLAGS; CPPFLAGS=-I"$(brew --prefix mbedtls@3)"/include
-            export LDFLAGS; LDFLAGS=-L"$(brew --prefix mbedtls@3)"/lib
-          fi
-          mkdir bld-am && cd bld-am
-          ../configure --enable-option-checking=fatal --enable-werror --enable-debug \
-            --with-libz ${MATRIX_CONFIGURE} \
-            --disable-docker-tests \
-            --disable-sshd-tests \
-            --disable-dependency-tracking --disable-examples-build
 
-      - name: 'AM configure log'
-        if: ${{ matrix.build.configure && !cancelled() }}
-        run: cat bld-am/config.log 2>/dev/null || true
-      - name: 'AM libssh2_config.h'
-        if: ${{ matrix.build.configure }}
-        run: echo '::group::raw'; cat bld-am/src/libssh2_config.h || true; echo '::endgroup::'; grep -F '#define' bld-am/src/libssh2_config.h | sort || true
-      - name: 'AM build'
-        if: ${{ matrix.build.configure }}
-        run: make -C bld-am -j4 V=1
-      - name: 'AM tests'
-        if: ${{ matrix.build.configure }}
-        timeout-minutes: 10
-        run: make -C bld-am check V=1 || { cat bld-am/tests/*.log; false; }
-      - name: 'AM build examples'
-        if: ${{ matrix.build.configure }}
-        run: make -C bld-am V=1 examples
+      - name: 'AM mbedTLS'
+        run: |
+          export CPPFLAGS; CPPFLAGS=-I"$(brew --prefix mbedtls)"/include
+          export LDFLAGS; LDFLAGS=-L"$(brew --prefix mbedtls)"/lib
+          mkdir bld-am-mbedtls && cd bld-am-mbedtls && ../configure --enable-option-checking=fatal --enable-werror --enable-debug --with-libz --disable-docker-tests --disable-sshd-tests \
+            --disable-dependency-tracking --disable-examples-build \
+            --with-crypto=mbedtls --with-libmbedcrypto-prefix=/opt/homebrew \
+            || { cat bld-am-mbedtls/config.log 2>/dev/null; false; }
+          make -C bld-am-mbedtls -j4 V=1
+          make -C bld-am-mbedtls check V=1 || { cat bld-am-mbedtls/tests/*.log; false; }
+          make -C bld-am-mbedtls V=1 examples
+
+      - name: 'CM mbedTLS'
+        run: |
+          export PKG_CONFIG_PATH; PKG_CONFIG_PATH="$(brew --prefix mbedtls)"/lib/pkgconfig
+          cmake -B bld-cm-mbedtls -G Ninja -DCMAKE_UNITY_BUILD=ON -DENABLE_WERROR=ON -DENABLE_DEBUG_LOGGING=ON -DENABLE_ZLIB_COMPRESSION=ON -DRUN_DOCKER_TESTS=OFF -DRUN_SSHD_TESTS=OFF \
+            -DCRYPTO_BACKEND=mbedTLS \
+            || { cat bld-cm-mbedtls/CMakeFiles/CMakeConfigureLog.yaml 2>/dev/null; false; }
+          cmake --build bld-cm-mbedtls --verbose
+          cd bld-cm-mbedtls && ctest --parallel 8 -VV --output-on-failure
+          cmake --build bld-cm-mbedtls --verbose --target libssh2-examples-build
+
+      - name: 'CM mbedTLS 3'
+        run: |
+          export PKG_CONFIG_PATH; PKG_CONFIG_PATH="$(brew --prefix mbedtls@3)"/lib/pkgconfig
+          cmake -B bld-cm-mbedtls3 -G Ninja -DCMAKE_UNITY_BUILD=ON -DENABLE_WERROR=ON -DENABLE_DEBUG_LOGGING=ON -DENABLE_ZLIB_COMPRESSION=ON -DRUN_DOCKER_TESTS=OFF -DRUN_SSHD_TESTS=OFF \
+            -DCRYPTO_BACKEND=mbedTLS \
+            || { cat bld-cm-mbedtls3/CMakeFiles/CMakeConfigureLog.yaml 2>/dev/null; false; }
+          cmake --build bld-cm-mbedtls3 --verbose
+          cd bld-cm-mbedtls3 && ctest --parallel 8 -VV --output-on-failure
+          cmake --build bld-cm-mbedtls3 --verbose --target libssh2-examples-build
+
+      - name: 'AM OpenSSL 4'
+        run: |
+          mkdir bld-am-openssl && cd bld-am-openssl && ../configure --enable-option-checking=fatal --enable-werror --enable-debug --with-libz --disable-docker-tests --disable-sshd-tests \
+            --disable-dependency-tracking --disable-examples-build \
+            --with-crypto=openssl --with-libssl-prefix=/opt/homebrew/opt/openssl@4 CFLAGS=-std=c90 \
+            || { cat bld-am-openssl/config.log 2>/dev/null; false; }
+          make -C bld-am-openssl -j4 V=1
+          make -C bld-am-openssl check V=1 || { cat bld-am-openssl/tests/*.log; false; }
+          make -C bld-am-openssl V=1 examples
+
+      - name: 'CM OpenSSL 4'
+        run: |
+          cmake -B bld-cm-openssl -G Ninja -DCMAKE_UNITY_BUILD=ON -DENABLE_WERROR=ON -DENABLE_DEBUG_LOGGING=ON -DENABLE_ZLIB_COMPRESSION=ON -DRUN_DOCKER_TESTS=OFF -DRUN_SSHD_TESTS=OFF \
+            -DCRYPTO_BACKEND=OpenSSL -DOPENSSL_ROOT_DIR=/opt/homebrew/opt/libressl \
+            -DCRYPTO_BACKEND=OpenSSL -DOPENSSL_ROOT_DIR=/opt/homebrew/opt/openssl@4 -DCMAKE_C_STANDARD=90 \
+            || { cat bld-cm-openssl/CMakeFiles/CMakeConfigureLog.yaml 2>/dev/null; false; }
+          cmake --build bld-cm-openssl --verbose
+          cd bld-cm-openssl && ctest --parallel 8 -VV --output-on-failure
+          cmake --build bld-cm-openssl --verbose --target libssh2-examples-build
+
+      - name: 'AM wolfSSL'
+        run: |
+          mkdir bld-am-wolfssl && cd bld-am-wolfssl && ../configure --enable-option-checking=fatal --enable-werror --enable-debug --with-libz --disable-docker-tests --disable-sshd-tests \
+            --disable-dependency-tracking --disable-examples-build \
+            --with-crypto=wolfssl --with-libwolfssl-prefix=/opt/homebrew \
+            || { cat bld-am-wolfssl/config.log 2>/dev/null; false; }
+          make -C bld-am-wolfssl -j4 V=1
+          make -C bld-am-wolfssl check V=1 || { cat bld-am-wolfssl/tests/*.log; false; }
+          make -C bld-am-wolfssl V=1 examples
 
   cross:
     name: "Cross ${{ matrix.os }} ${{ matrix.version }}, ${{ matrix.build }} ${{ matrix.cc }} ${{ matrix.desc }} ${{ matrix.arch }}"
