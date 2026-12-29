@@ -1702,13 +1702,17 @@ static ssize_t sftp_read(LIBSSH2_SFTP_HANDLE *handle,
                     /* figure out the overlap amount */
                     filep->data_left = (bytes_in_buffer + rc32) - buffer_size;
 
+                    /* store data to keep for next call. The remainder is
+                       picked up at 'data_len - data_left', so this length
+                       must end where the DATA string ends and not where the
+                       packet ends: a packet can carry trailing bytes that
+                       are not part of the string. */
+                    filep->data = data;
+                    filep->data_len = (size_t)rc32 + 9;
+
                     /* getting the full packet would overflow the buffer, so
                        only get the correct amount and keep the remainder */
                     rc32 = (uint32_t)(buffer_size - bytes_in_buffer);
-
-                    /* store data to keep for next call */
-                    filep->data = data;
-                    filep->data_len = data_len;
                 }
                 else
                     filep->data_len = 0;

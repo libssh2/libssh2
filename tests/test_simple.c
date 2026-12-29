@@ -659,6 +659,106 @@ static int test_sftp_fstat_status_ok(LIBSSH2_SESSION *session)
     return err > 0;
 }
 
+static int test_sftp_read_padded_data_reply(LIBSSH2_SESSION *session)
+{
+    /* SSH_FXP_DATA (103) reply to request id 1 carrying a 16-byte string
+       plus 8 trailing bytes that are not part of that string */
+    static const unsigned char reply[] = {
+        103, 0, 0, 0, 1, 0, 0, 0, 16,
+        '0', '1', '2', '3', '4', '5', '6', '7',
+        '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
+        'X', 'X', 'X', 'X', 'X', 'X', 'X', 'X'
+    };
+    LIBSSH2_CHANNEL *channel;
+    LIBSSH2_SFTP *sftp;
+    LIBSSH2_SFTP_HANDLE *handle;
+    struct sftp_packet *packet;
+    struct sftp_pipeline_chunk *chunk;
+    int socket_state = session->socket_state;
+    char buffer[8];
+    ssize_t rc;
+    int err = 0;
+
+    channel = SSH2_CALLOC(session, sizeof(*channel));
+    sftp = SSH2_CALLOC(session, sizeof(*sftp));
+    handle = SSH2_CALLOC(session, sizeof(*handle));
+    packet = SSH2_CALLOC(session, sizeof(*packet));
+    chunk = SSH2_CALLOC(session, sizeof(*chunk));
+    if(packet)
+        packet->data = SSH2_ALLOC(session, sizeof(reply));
+    if(!channel || !sftp || !handle || !packet || !packet->data || !chunk) {
+        if(packet)
+            SSH2_FREE(session, packet->data);
+        SSH2_FREE(session, chunk);
+        SSH2_FREE(session, packet);
+        SSH2_FREE(session, handle);
+        SSH2_FREE(session, sftp);
+        SSH2_FREE(session, channel);
+        return 1;
+    }
+    channel->session = session;
+    sftp->channel = channel;
+    sftp->version = 3;
+    ssh2_list_init(&sftp->packets);
+    handle->sftp = sftp;
+    ssh2_list_init(&handle->packet_list);
+
+    memcpy(packet->data, reply, sizeof(reply));
+    packet->data_len = sizeof(reply);
+    packet->request_id = 1;
+    ssh2_list_add(&sftp->packets, &packet->node);
+
+    /* a READ request for 16 bytes at offset 0 is already on the wire */
+    chunk->offset = 0;
+    chunk->len = 16;
+    chunk->sent = 0;
+    chunk->lefttosend = 0;
+    chunk->request_id = 1;
+    ssh2_list_add(&handle->packet_list, &chunk->node);
+
+    sftp->read_state = ssh2_NB_state_sent2;
+    session->socket_state = SSH2_SOCKET_CONNECTED;
+
+    /* the caller buffer only takes half of the reply, the rest is kept
+       for the next call */
+    rc = libssh2_sftp_read(handle, buffer, sizeof(buffer));
+    if(rc != 8 || memcmp(buffer, "01234567", 8)) {
+        fprintf(stderr, "sftp read: first half rc=%d data=%.8s\n",
+                (int)rc, buffer);
+        err++;
+    }
+
+    rc = libssh2_sftp_read(handle, buffer, sizeof(buffer));
+    if(rc != 8 || memcmp(buffer, "89abcdef", 8)) {
+        fprintf(stderr, "sftp read: second half rc=%d data=%.8s\n",
+                (int)rc, buffer);
+        err++;
+    }
+
+    session->socket_state = socket_state;
+
+    if(handle->u.file.data_left)
+        SSH2_FREE(session, handle->u.file.data);
+    packet = ssh2_list_first(&sftp->packets);
+    if(packet) {
+        ssh2_list_remove(&packet->node);
+        SSH2_FREE(session, packet->data);
+        SSH2_FREE(session, packet);
+    }
+    chunk = ssh2_list_first(&handle->packet_list);
+    while(chunk) {
+        struct sftp_pipeline_chunk *next = ssh2_list_next(&chunk->node);
+        ssh2_list_remove(&chunk->node);
+        SSH2_FREE(session, chunk);
+        chunk = next;
+    }
+    SSH2_FREE(session, handle);
+    SSH2_FREE(session, sftp);
+    SSH2_FREE(session, channel);
+
+    return err > 0;
+}
+
 #if LIBSSH2_MD5_PEM && LIBSSH2_AES_CBC
 static int pem_live_allocs;
 
@@ -1026,6 +1126,7 @@ int main(int argc, char *argv[])
 #endif
     rc |= test_sftp_symlink_name_reply(session);
     rc |= test_sftp_fstat_status_ok(session);
+    rc |= test_sftp_read_padded_data_reply(session);
 #if LIBSSH2_MD5_PEM && LIBSSH2_AES_CBC
     rc |= test_ssh2_pem_parse_bad_padding();
 #endif
