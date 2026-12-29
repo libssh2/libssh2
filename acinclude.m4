@@ -209,7 +209,7 @@ AC_DEFUN([CURL_CC_DEBUG_OPTS],
 [
   if test "z$CLANG" = "z"; then
     CURL_CHECK_COMPILER_CLANG
-    if test "z$compiler_id" = "zCLANG"; then
+    if test "$compiler_id" = "CLANG"; then
       CLANG="yes"
     else
       CLANG="no"
