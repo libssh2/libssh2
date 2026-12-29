@@ -248,6 +248,8 @@ jobs:
           - { compiler: gcc  , arch: arm64, crypto: AWS-LC                  , build: 'CM', zlib: 'ON', image: ubuntu-26.04-arm }
           - { compiler: gcc  , arch: amd64, crypto: BoringSSL               , build: 'CM', zlib: 'ON', options: '-DENABLE_DEBUG_LOGGING=ON' }
           - { compiler: gcc  , arch: amd64, crypto: LibreSSL                , build: 'CM', zlib: 'ON' }
+          - { compiler: gcc  , arch: amd64, crypto: mbedTLS-from-source     , build: 'AM', zlib: 'ON', image: ubuntu-26.04, container: 'podman',
+              options: '--with-crypto=mbedtls --with-libmbedcrypto-prefix=/home/runner/usr LDFLAGS=-Wl,-rpath,/home/runner/usr/lib' }
           - { compiler: gcc  , arch: i386 , crypto: mbedTLS-prev            , build: 'CM', zlib: 'ON', image: ubuntu-26.04 }
           - { compiler: gcc  , arch: amd64, crypto: OpenSSL                 , build: 'AM', zlib: 'OFF', test: 'legacy-options' }
           - { compiler: clang, arch: amd64, crypto: OpenSSL                 , build: 'AM', zlib: 'OFF', container: 'podman' }
