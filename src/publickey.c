@@ -108,6 +108,31 @@ static void publickey_status_error(const LIBSSH2_PUBLICKEY *pkey,
 }
 
 /*
+ * Send a packet to the subsystem, resuming a partial write
+ */
+static int publickey_packet_send(LIBSSH2_PUBLICKEY *pkey,
+                                 const unsigned char *packet,
+                                 size_t packet_len, size_t *sent)
+{
+    LIBSSH2_CHANNEL *channel = pkey->channel;
+    LIBSSH2_SESSION *session = channel->session;
+
+    while(*sent < packet_len) {
+        ssize_t rc = ssh2_channel_write(channel, 0,
+                                        (const char *)packet + *sent,
+                                        packet_len - *sent);
+        if(rc == LIBSSH2_ERROR_EAGAIN)
+            return (int)rc;
+        else if(rc <= 0)
+            return ssh2_err(session, LIBSSH2_ERROR_SOCKET_SEND,
+                            "Unable to send publickey subsystem "
+                            "packet");
+        *sent += (size_t)rc;
+    }
+    return 0;
+}
+
+/*
  * Read a packet from the subsystem
  */
 static int publickey_packet_receive(LIBSSH2_PUBLICKEY *pkey,
@@ -115,20 +140,31 @@ static int publickey_packet_receive(LIBSSH2_PUBLICKEY *pkey,
 {
     LIBSSH2_CHANNEL *channel = pkey->channel;
     LIBSSH2_SESSION *session = channel->session;
-    unsigned char buffer[4];
     ssize_t rc;
     *data = NULL; /* default to nothing returned */
     *data_len = 0;
 
     if(pkey->receive_state == ssh2_NB_state_idle) {
-        rc = ssh2_channel_read(channel, 0, (char *)buffer, 4);
-        if(rc == LIBSSH2_ERROR_EAGAIN)
-            return (int)rc;
-        else if(rc != 4)
-            return ssh2_err(session, LIBSSH2_ERROR_PUBLICKEY_PROTOCOL,
-                            "Invalid response from publickey subsystem");
-
-        pkey->receive_packet_len = ssh2_ntohu32(buffer);
+        while(pkey->receive_header_len < 4) {
+            rc = ssh2_channel_read(channel, 0,
+                                   (char *)pkey->receive_header +
+                                   pkey->receive_header_len,
+                                   4 - pkey->receive_header_len);
+            if(rc == LIBSSH2_ERROR_EAGAIN)
+                return (int)rc;
+            else if(rc <= 0) {
+                pkey->receive_header_len = 0;
+                return ssh2_err(session,
+                                LIBSSH2_ERROR_PUBLICKEY_PROTOCOL,
+                                "Invalid response from publickey "
+                                "subsystem");
+            }
+            pkey->receive_header_len += (size_t)rc;
+        }
+        pkey->receive_header_len = 0;
+        pkey->receive_packet_len =
+            ssh2_ntohu32(pkey->receive_header);
+        pkey->receive_offset = 0;
         if(pkey->receive_packet_len > LIBSSH2_PACKET_MAXPAYLOAD)
             return ssh2_err(session, LIBSSH2_ERROR_OUT_OF_BOUNDARY,
                             "Too large publickey packet");
@@ -141,18 +177,26 @@ static int publickey_packet_receive(LIBSSH2_PUBLICKEY *pkey,
     }
 
     if(pkey->receive_state == ssh2_NB_state_sent) {
-        rc = ssh2_channel_read(channel, 0, (char *)pkey->receive_packet,
-                               pkey->receive_packet_len);
-        if(rc == LIBSSH2_ERROR_EAGAIN)
-            return (int)rc;
-        else if(rc != (ssize_t)pkey->receive_packet_len) {
-            SSH2_SAFEFREE(session, pkey->receive_packet);
-            pkey->receive_state = ssh2_NB_state_idle;
-            return ssh2_err(session, LIBSSH2_ERROR_SOCKET_TIMEOUT,
-                            "Timeout waiting for publickey subsystem "
-                            "response packet");
+        while(pkey->receive_offset < pkey->receive_packet_len) {
+            rc = ssh2_channel_read(channel, 0,
+                                   (char *)pkey->receive_packet +
+                                   pkey->receive_offset,
+                                   pkey->receive_packet_len -
+                                   pkey->receive_offset);
+            if(rc == LIBSSH2_ERROR_EAGAIN)
+                return (int)rc;
+            else if(rc <= 0) {
+                SSH2_SAFEFREE(session, pkey->receive_packet);
+                pkey->receive_packet_len = 0;
+                pkey->receive_offset = 0;
+                pkey->receive_state = ssh2_NB_state_idle;
+                return ssh2_err(session, LIBSSH2_ERROR_SOCKET_TIMEOUT,
+                                "Timeout waiting for publickey subsystem "
+                                "response packet");
+            }
+            pkey->receive_offset += (size_t)rc;
         }
-
+        pkey->receive_offset = 0;
         *data = pkey->receive_packet;
         *data_len = pkey->receive_packet_len;
         pkey->receive_packet = NULL;
@@ -360,10 +404,11 @@ static LIBSSH2_PUBLICKEY *publickey_init(LIBSSH2_SESSION *session)
     if(session->pkeyInit_state == ssh2_NB_state_sent2) {
         ssize_t nwritten;
         nwritten = ssh2_channel_write(session->pkeyInit_channel, 0,
-                                      session->pkeyInit_buffer,
+                                      session->pkeyInit_buffer +
+                                      session->pkeyInit_buffer_sent,
                                       sizeof(session->pkeyInit_buffer) -
                                       session->pkeyInit_buffer_sent);
-        if(nwritten == LIBSSH2_ERROR_EAGAIN) {
+        if(nwritten == LIBSSH2_ERROR_EAGAIN || nwritten == 0) {
             ssh2_err(session, LIBSSH2_ERROR_EAGAIN,
                      "Would block sending publickey version packet");
             return NULL;
@@ -669,21 +714,25 @@ int libssh2_publickey_add_ex(LIBSSH2_PUBLICKEY *pkey,
                   "type=%.*s blob_len=%lu num_attrs=%lu",
                   (int)name_len, name, blob_len, num_attrs));
 
+        pkey->add_packet_len =
+            (size_t)(pkey->add_s - pkey->add_packet);
+        pkey->add_sent = 0;
         pkey->add_state = ssh2_NB_state_created;
     }
 
     if(pkey->add_state == ssh2_NB_state_created) {
-        ssize_t nwritten;
-        nwritten = ssh2_channel_write(channel, 0, pkey->add_packet,
-                                      (pkey->add_s - pkey->add_packet));
-        if(nwritten == LIBSSH2_ERROR_EAGAIN)
-            return (int)nwritten;
-        else if((pkey->add_s - pkey->add_packet) != nwritten) {
-            SSH2_SAFEFREE(session, pkey->add_packet);
-            return ssh2_err(session, LIBSSH2_ERROR_SOCKET_SEND,
-                            "Unable to send publickey add packet");
-        }
+        rc = publickey_packet_send(pkey, pkey->add_packet,
+                                   pkey->add_packet_len,
+                                   &pkey->add_sent);
+        if(rc == LIBSSH2_ERROR_EAGAIN)
+            return rc;
         SSH2_SAFEFREE(session, pkey->add_packet);
+        pkey->add_packet_len = 0;
+        pkey->add_sent = 0;
+        if(rc) {
+            pkey->add_state = ssh2_NB_state_idle;
+            return rc;
+        }
         pkey->add_state = ssh2_NB_state_sent;
     }
 
@@ -758,22 +807,25 @@ int libssh2_publickey_remove_ex(LIBSSH2_PUBLICKEY *pkey,
                   "Sending publickey 'remove' packet: type=%.*s blob_len=%lu",
                   (int)name_len, name, blob_len));
 
+        pkey->remove_packet_len =
+            (size_t)(pkey->remove_s - pkey->remove_packet);
+        pkey->remove_sent = 0;
         pkey->remove_state = ssh2_NB_state_created;
     }
 
     if(pkey->remove_state == ssh2_NB_state_created) {
-        ssize_t nwritten;
-        nwritten = ssh2_channel_write(channel, 0, pkey->remove_packet,
-                                      (pkey->remove_s - pkey->remove_packet));
-        if(nwritten == LIBSSH2_ERROR_EAGAIN)
-            return (int)nwritten;
-        else if((pkey->remove_s - pkey->remove_packet) != nwritten) {
-            SSH2_SAFEFREE(session, pkey->remove_packet);
-            pkey->remove_state = ssh2_NB_state_idle;
-            return ssh2_err(session, LIBSSH2_ERROR_SOCKET_SEND,
-                            "Unable to send publickey remove packet");
-        }
+        rc = publickey_packet_send(pkey, pkey->remove_packet,
+                                   pkey->remove_packet_len,
+                                   &pkey->remove_sent);
+        if(rc == LIBSSH2_ERROR_EAGAIN)
+            return rc;
         SSH2_SAFEFREE(session, pkey->remove_packet);
+        pkey->remove_packet_len = 0;
+        pkey->remove_sent = 0;
+        if(rc) {
+            pkey->remove_state = ssh2_NB_state_idle;
+            return rc;
+        }
         pkey->remove_state = ssh2_NB_state_sent;
     }
 
@@ -824,6 +876,7 @@ int libssh2_publickey_list_fetch(LIBSSH2_PUBLICKEY *pkey,
         ssh2_deb((session, LIBSSH2_TRACE_PUBLICKEY,
                   "Sending publickey 'list' packet"));
 
+        pkey->listFetch_sent = 0;
         pkey->listFetch_state = ssh2_NB_state_created;
     }
 
@@ -832,19 +885,17 @@ int libssh2_publickey_list_fetch(LIBSSH2_PUBLICKEY *pkey,
     max_keys = pkey->listFetch_max_keys;
 
     if(pkey->listFetch_state == ssh2_NB_state_created) {
-        ssize_t nwritten;
-        nwritten = ssh2_channel_write(channel, 0,
-                                      pkey->listFetch_buffer,
-                                      (pkey->listFetch_s -
-                                       pkey->listFetch_buffer));
-        if(nwritten == LIBSSH2_ERROR_EAGAIN)
-            return (int)nwritten;
-        else if((pkey->listFetch_s - pkey->listFetch_buffer) != nwritten) {
+        rc = publickey_packet_send(pkey, pkey->listFetch_buffer,
+                                   (size_t)(pkey->listFetch_s -
+                                            pkey->listFetch_buffer),
+                                   &pkey->listFetch_sent);
+        if(rc == LIBSSH2_ERROR_EAGAIN)
+            return rc;
+        pkey->listFetch_sent = 0;
+        if(rc) {
             pkey->listFetch_state = ssh2_NB_state_idle;
-            return ssh2_err(session, LIBSSH2_ERROR_SOCKET_SEND,
-                            "Unable to send publickey list packet");
+            return rc;
         }
-
         pkey->listFetch_state = ssh2_NB_state_sent;
     }
 
