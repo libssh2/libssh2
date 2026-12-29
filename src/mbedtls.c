@@ -257,7 +257,7 @@ int ssh2_cipher_crypt(ssh2_cipher_ctx *ctx, SSH2_CIPHER_T(algo),
     /* Non-GCM algorithms: use standard cipher API */
     osize = blocksize + mbedtls_cipher_get_block_size(&ctx->u.cipher);
 
-    output = calloc(osize, sizeof(char));
+    output = calloc(osize, sizeof(unsigned char));
     if(output) {
         olen = 0;
         finish_olen = 0;
@@ -275,7 +275,7 @@ int ssh2_cipher_crypt(ssh2_cipher_ctx *ctx, SSH2_CIPHER_T(algo),
         }
 
         if(osize)
-            ssh2_explicit_zero(output, osize * sizeof(char));
+            ssh2_explicit_zero(output, osize * sizeof(unsigned char));
         free(output);
     }
     else
