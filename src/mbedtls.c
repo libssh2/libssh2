@@ -463,29 +463,6 @@ static int mbed_pk_to_psa(const mbedtls_pk_context *pkey,
     return ret;
 }
 
-/* Write a big-endian unsigned integer as an SSH mpint (uint32 length +
-   minimal two's complement bytes). Needs up to len + 5 bytes at p. */
-static unsigned char *mbed_write_mpint(unsigned char *p,
-                                       const unsigned char *bn, size_t len)
-{
-    while(len > 0 && *bn == 0) {
-        bn++;
-        len--;
-    }
-    if(len > 0 && (*bn & 0x80)) {
-        ssh2_htonu32(p, (uint32_t)(len + 1));
-        p += 4;
-        *p++ = 0;
-    }
-    else {
-        ssh2_htonu32(p, (uint32_t)len);
-        p += 4;
-    }
-    if(len)
-        memcpy(p, bn, len);
-    return p + len;
-}
-
 /*******************************************************************/
 /*
  * mbedTLS backend: RSA functions
@@ -773,8 +750,8 @@ static int mbed_pub_priv_key(LIBSSH2_SESSION *session, char **method,
     kp += 4;
     memcpy(kp, method_name, sizeof(method_name) - 1);
     kp += sizeof(method_name) - 1;
-    kp = mbed_write_mpint(kp, e, e_len);
-    kp = mbed_write_mpint(kp, n, n_len);
+    ssh2_store_bignum_bytes(&kp, e, e_len);
+    ssh2_store_bignum_bytes(&kp, n, n_len);
 
     *method = method_buf;
     *pubkeydata = key;
@@ -1304,8 +1281,9 @@ int ssh2_ecdsa_sign(ssh2_ecdsa_ctx *ec_ctx, LIBSSH2_SESSION *session,
     if(!*signature)
         return -1;
 
-    p = mbed_write_mpint(*signature, raw, n);
-    p = mbed_write_mpint(p, raw + n, n);
+    p = *signature;
+    ssh2_store_bignum_bytes(&p, raw, n);
+    ssh2_store_bignum_bytes(&p, raw + n, n);
     *signature_len = (size_t)(p - *signature);
 
     return 0;
