@@ -664,20 +664,28 @@ struct _LIBSSH2_PUBLICKEY {
     ssh2_NB_states receive_state;
     unsigned char *receive_packet;
     size_t receive_packet_len;
+    unsigned char receive_header[4];
+    size_t receive_header_len;
+    size_t receive_offset;
 
     /* State variables used in libssh2_publickey_add_ex() */
     ssh2_NB_states add_state;
     unsigned char *add_packet;
     unsigned char *add_s;
+    size_t add_packet_len;
+    size_t add_sent;
 
     /* State variables used in libssh2_publickey_remove_ex() */
     ssh2_NB_states remove_state;
     unsigned char *remove_packet;
     unsigned char *remove_s;
+    size_t remove_packet_len;
+    size_t remove_sent;
 
     /* State variables used in libssh2_publickey_list_fetch() */
     ssh2_NB_states listFetch_state;
     unsigned char *listFetch_s;
+    size_t listFetch_sent;
     unsigned char listFetch_buffer[12];
     unsigned char *listFetch_data;
     size_t listFetch_data_len;
