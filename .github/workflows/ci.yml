@@ -1136,9 +1136,9 @@ jobs:
             --disable-dependency-tracking --disable-examples-build \
             --with-crypto=openssl --with-libssl-prefix=/opt/homebrew/opt/openssl@4 CFLAGS=-std=c90 \
             || { cat bld-am-openssl/config.log 2>/dev/null; false; }
-          make -C bld-am-openssl -j4 V=1
-          make -C bld-am-openssl check V=1 || { cat bld-am-openssl/tests/*.log; false; }
-          make -C bld-am-openssl V=1 examples
+          make -j4 V=1
+          make check V=1 || { cat bld-am-openssl/tests/*.log; false; }
+          make V=1 examples
 
       - name: 'CM OpenSSL 4'
         run: |
@@ -1157,9 +1157,9 @@ jobs:
             --disable-dependency-tracking --disable-examples-build \
             --with-crypto=wolfssl --with-libwolfssl-prefix=/opt/homebrew \
             || { cat bld-am-wolfssl/config.log 2>/dev/null; false; }
-          make -C bld-am-wolfssl -j4 V=1
-          make -C bld-am-wolfssl check V=1 || { cat bld-am-wolfssl/tests/*.log; false; }
-          make -C bld-am-wolfssl V=1 examples
+          make -j4 V=1
+          make check V=1 || { cat bld-am-wolfssl/tests/*.log; false; }
+          make V=1 examples
 
   cross:
     name: "Cross ${{ matrix.os }} ${{ matrix.version }}, ${{ matrix.build }} ${{ matrix.cc }} ${{ matrix.desc }} ${{ matrix.arch }}"
