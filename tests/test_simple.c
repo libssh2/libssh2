@@ -529,6 +529,8 @@ static int test_knownhost_check_bad_args(LIBSSH2_SESSION *session)
 
 static int test_knownhost_readline_rejects(LIBSSH2_SESSION *session)
 {
+    static const char longline_tail[] =
+        " ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYH\n";
     LIBSSH2_KNOWNHOSTS *hosts;
     char longline[320];
     char *big;
@@ -606,8 +608,7 @@ static int test_knownhost_readline_rejects(LIBSSH2_SESSION *session)
     /* a legacy line copies each comma-separated name into a 256 byte
        buffer, so a longer name has to be refused before the copy */
     memset(longline, 'a', 260);
-    memcpy(longline + 260,
-           " ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYH\n", 50);
+    memcpy(longline + 260, longline_tail, sizeof(longline_tail));
 
     rc = libssh2_knownhost_readline(hosts, longline, 260 + 49,
                                     LIBSSH2_KNOWNHOST_FILE_OPENSSH);
