@@ -31,6 +31,10 @@ CONTAINER_TESTS = \
   test_auth_pubkey_ok_ed25519_openssh_signed \
   test_auth_pubkey_ok_ed25519_pkcs8 \
   test_auth_pubkey_ok_ed25519_pkcs8_encrypted \
+  test_auth_pubkey_ok_mldsa44_ed25519_openssh \
+  test_auth_pubkey_ok_mldsa44_ed25519_openssh_encrypted \
+  test_auth_pubkey_ok_mldsa44_ed25519_openssh_mem \
+  test_auth_pubkey_ok_mldsa44_ed25519_openssh_signed \
   test_auth_pubkey_ok_rsa_openssh \
   test_auth_pubkey_ok_rsa_openssh_encrypted \
   test_auth_pubkey_ok_rsa_pem \

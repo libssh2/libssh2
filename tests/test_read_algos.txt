@@ -21,4 +21,5 @@ ecdsa-sha2-nistp384-cert-v01@openssh.com
 rsa-sha2-256-cert-v01@openssh.com
 rsa-sha2-512-cert-v01@openssh.com
 ssh-ed25519-cert-v01@openssh.com
+ssh-mldsa44-ed25519-cert
 ssh-rsa-cert-v01@openssh.com
