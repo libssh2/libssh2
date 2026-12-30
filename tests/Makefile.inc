@@ -41,7 +41,8 @@ CONTAINER_TESTS = \
   test_auth_pubkey_ok_rsa_pkcs8_encrypted \
   test_exit_status \
   test_hostkey_hash \
-  test_read
+  test_read \
+  test_scp_remote_fail
 
 STANDALONE_TESTS =
 

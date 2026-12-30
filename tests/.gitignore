@@ -36,5 +36,6 @@ test_auth_pubkey_ok_rsa_pkcs8_encrypted
 test_hostkey
 test_hostkey_hash
 test_read
+test_scp_remote_fail
 test_simple
 test_ssh2

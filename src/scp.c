@@ -811,13 +811,11 @@ static LIBSSH2_CHANNEL *scp_recv(LIBSSH2_SESSION *session,
     return session->scpRecv_channel;
 
 scp_recv_empty_channel:
-    /* the code only jumps here as a result of a zero read from channel_read()
-       so we check EOF status to avoid getting stuck in a loop */
-    if(libssh2_channel_eof(session->scpRecv_channel))
-        ssh2_err(session, LIBSSH2_ERROR_SCP_PROTOCOL,
-                 "Unexpected channel close");
-    else
-        return session->scpRecv_channel;
+    /* the code only jumps here as a result of a zero read from channel_read(),
+       meaning the remote is done sending. Do not verify this with
+       libssh2_channel_eof(), it reports no EOF while there is unread stderr
+       data, e.g. "scp: command not found". */
+    ssh2_err(session, LIBSSH2_ERROR_SCP_PROTOCOL, "Unexpected channel close");
     /* fall-through */
 scp_recv_error:
     tmp_err_code = session->err_code;
@@ -1161,13 +1159,11 @@ static LIBSSH2_CHANNEL *scp_send(LIBSSH2_SESSION *session,
     return session->scpSend_channel;
 
 scp_send_empty_channel:
-    /* the code only jumps here as a result of a zero read from channel_read()
-       so we check EOF status to avoid getting stuck in a loop */
-    if(libssh2_channel_eof(session->scpSend_channel))
-        ssh2_err(session, LIBSSH2_ERROR_SCP_PROTOCOL,
-                 "Unexpected channel close");
-    else
-        return session->scpSend_channel;
+    /* the code only jumps here as a result of a zero read from channel_read(),
+       meaning the remote is done sending. Do not verify this with
+       libssh2_channel_eof(), it reports no EOF while there is unread stderr
+       data, e.g. "scp: command not found". */
+    ssh2_err(session, LIBSSH2_ERROR_SCP_PROTOCOL, "Unexpected channel close");
     /* fall-through */
 scp_send_error:
     tmp_err_code = session->err_code;
