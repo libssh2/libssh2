@@ -1006,9 +1006,7 @@ int ssh2_transport_send(LIBSSH2_SESSION *session,
                         const unsigned char *data, size_t data_len,
                         const unsigned char *data2, size_t data2_len)
 {
-    int blocksize =
-        (session->state & SSH2_STATE_NEWKEYS) ?
-        session->local.crypt->blocksize : 8;
+    int blocksize;
     ssize_t padding_length;
     size_t packet_length;
     ssize_t total_length;
@@ -1073,6 +1071,9 @@ int ssh2_transport_send(LIBSSH2_SESSION *session,
     }
 
     encrypted = (session->state & SSH2_STATE_NEWKEYS) ? 1 : 0;
+
+    /* only now, the key exchange above can change the cipher */
+    blocksize = encrypted ? session->local.crypt->blocksize : 8;
 
     if(encrypted && session->local.crypt &&
        CRYPT_FLAG_L(session, SSH2_CRYPT_FLAG_REQUIRES_FULL_PACKET))
