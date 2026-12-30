@@ -993,6 +993,92 @@ static int test_transport_empty_payload(void)
     return err > 0;
 }
 
+static struct crypt_method transport_rekey_crypt_old;
+static struct crypt_method transport_rekey_crypt_new;
+static size_t transport_rekey_sent;
+
+static LIBSSH2_SEND_FUNC(transport_rekey_send)
+{
+    (void)socket;
+    (void)buffer;
+    (void)flags;
+    (void)abstract;
+
+    transport_rekey_sent += length;
+
+    return (ssize_t)length;
+}
+
+static int transport_rekey_crypt(LIBSSH2_SESSION *session, unsigned int seqno,
+                                 unsigned char *block, size_t blocksize,
+                                 void **abstract, int firstlast)
+{
+    (void)session;
+    (void)seqno;
+    (void)block;
+    (void)blocksize;
+    (void)abstract;
+    (void)firstlast;
+
+    return 0;
+}
+
+static int transport_rekey_exchange(LIBSSH2_SESSION *session,
+                                    struct key_exchange_state_low *key_state)
+{
+    (void)key_state;
+
+    session->local.crypt = &transport_rekey_crypt_new;
+    session->kex = NULL;
+    session->hostkey = NULL;
+
+    return 0;
+}
+
+/* A packet sent right after a key exchange must be padded for the cipher that
+   the key exchange switched to */
+static int test_transport_rekey_blocksize(void)
+{
+    static const unsigned char payload[9] = { SSH_MSG_CHANNEL_WINDOW_ADJUST };
+    static const struct kex_method kex = {
+        "test", transport_rekey_exchange, NULL, 0
+    };
+    LIBSSH2_SESSION *session;
+    int rc;
+    int err = 0;
+
+    session = libssh2_session_init();
+    if(!session)
+        return 1;
+
+    transport_rekey_crypt_old.blocksize = 8;
+    transport_rekey_crypt_old.crypt = transport_rekey_crypt;
+    transport_rekey_crypt_new.blocksize = 16;
+    transport_rekey_crypt_new.crypt = transport_rekey_crypt;
+    transport_rekey_sent = 0;
+
+    /* a key exchange is pending, with the methods agreed on */
+    session->send_cb = transport_rekey_send;
+    session->local.crypt = &transport_rekey_crypt_old;
+    session->state |= SSH2_STATE_NEWKEYS | SSH2_STATE_EXCHANGING_KEYS;
+    session->kex = &kex;
+    session->hostkey = ssh2_hostkey_methods()[0];
+    session->startup_key_state.state = ssh2_NB_state_sent2;
+
+    rc = ssh2_transport_send(session, payload, sizeof(payload), NULL, 0);
+    if(rc || session->local.crypt != &transport_rekey_crypt_new ||
+       !transport_rekey_sent || transport_rekey_sent % 16) {
+        fprintf(stderr, "transport rekey blocksize: rc=%d, sent %lu bytes "
+                "(want a multiple of 16)\n",
+                rc, (unsigned long)transport_rekey_sent);
+        err++;
+    }
+
+    libssh2_session_free(session);
+
+    return err > 0;
+}
+
 int main(int argc, char *argv[])
 {
     LIBSSH2_SESSION *session;
@@ -1031,6 +1117,7 @@ int main(int argc, char *argv[])
 #endif
 
     rc |= test_transport_empty_payload();
+    rc |= test_transport_rekey_blocksize();
 
     libssh2_session_free(session);
 
