@@ -16,7 +16,7 @@ rm -f openssh_server/*_key-cert.pub
 ssh-keygen -t rsa     -b 2048 -N ''          -m PEM     -C ''                             -f 'openssh_server/ssh_host_rsa_key'
 ssh-keygen -t ecdsa   -b  384 -N ''          -m PEM     -C ''                             -f 'openssh_server/ssh_host_ecdsa_key'
 ssh-keygen -t ed25519         -N ''          -m RFC4716 -C ''                             -f 'openssh_server/ssh_host_ed25519_key'
-ssh-keygen -t mldsa44-ed25519 -N ''          -m RFC4716 -C ''                             -f 'openssh_server/ssh_host_mldsa44-ed25519_key'
+ssh-keygen -t mldsa44-ed25519 -N ''          -m RFC4716 -C ''                             -f 'openssh_server/ssh_host_mldsa44_ed25519_key'
 
 # tests/keys
 
@@ -28,13 +28,13 @@ rm -f keys/id_*
 ssh-keygen -t rsa     -b 2048 -N ''          -m RFC4716 -C 'ca_host_rsa'                  -f 'keys/ca_host_rsa'
 ssh-keygen -t ecdsa   -b  384 -N ''          -m RFC4716 -C 'ca_host_ecdsa'                -f 'keys/ca_host_ecdsa'
 ssh-keygen -t ed25519         -N ''          -m RFC4716 -C 'ca_host_ed25519'              -f 'keys/ca_host_ed25519'
-ssh-keygen -t mldsa44-ed25519 -N ''          -m RFC4716 -C 'ca_host_mldsa44-ed25519'      -f 'keys/ca_host_mldsa44-ed25519'
+ssh-keygen -t mldsa44-ed25519 -N ''          -m RFC4716 -C 'ca_host_mldsa44_ed25519'      -f 'keys/ca_host_mldsa44_ed25519'
 
 # user CAs
 ssh-keygen -t rsa     -b 3072 -N ''          -m RFC4716 -C 'ca_user_rsa'                  -f 'keys/ca_user_rsa'
 ssh-keygen -t ecdsa   -b  521 -N ''          -m RFC4716 -C 'ca_user_ecdsa'                -f 'keys/ca_user_ecdsa'
 ssh-keygen -t ed25519         -N ''          -m RFC4716 -C 'ca_user_ed25519'              -f 'keys/ca_user_ed25519'
-ssh-keygen -t mldsa44-ed25519 -N ''          -m RFC4716 -C 'ca_user_mldsa44-ed25519'      -f 'keys/ca_user_mldsa44-ed25519'
+ssh-keygen -t mldsa44-ed25519 -N ''          -m RFC4716 -C 'ca_user_mldsa44_ed25519'      -f 'keys/ca_user_mldsa44_ed25519'
 
 pw='libssh2'
 id='identity'
@@ -44,7 +44,7 @@ pr="${1:-libssh2}"
 ssh-keygen         -h -I 'host_rsa'             -n "${pr}" -s 'keys/ca_host_rsa'             'openssh_server/ssh_host_rsa_key.pub'
 ssh-keygen         -h -I 'host_ecdsa'           -n "${pr}" -s 'keys/ca_host_ecdsa'           'openssh_server/ssh_host_ecdsa_key.pub'
 ssh-keygen         -h -I 'host_ed25519'         -n "${pr}" -s 'keys/ca_host_ed25519'         'openssh_server/ssh_host_ed25519_key.pub'
-ssh-keygen         -h -I 'host_mldsa44-ed25519' -n "${pr}" -s 'keys/ca_host_mldsa44-ed25519' 'openssh_server/ssh_host_mldsa44-ed25519_key.pub'
+ssh-keygen         -h -I 'host_mldsa44_ed25519' -n "${pr}" -s 'keys/ca_host_mldsa44_ed25519' 'openssh_server/ssh_host_mldsa44_ed25519_key.pub'
 
 # inspect PKCS8 private keys with command:
 # $ openssl asn1parse -dump -in <id-filename>
@@ -71,8 +71,8 @@ ssh-keygen -t ed25519         -N "${pw}"     -m PKCS8   -C 'id_ed25519_pkcs8_enc
 ssh-keygen -t ed25519         -N ''          -m RFC4716 -C 'id_ed25519_openssh'           -f 'keys/id_ed25519_openssh'
 ssh-keygen -t ed25519         -N "${pw}"     -m RFC4716 -C 'id_ed25519_openssh_encrypted' -f 'keys/id_ed25519_openssh_encrypted'   -Z aes256-ctr
 
-ssh-keygen -t mldsa44-ed25519 -N ''          -m RFC4716 -C 'id_mldsa44-ed25519'           -f 'keys/id_mldsa44-ed25519'
-ssh-keygen -t mldsa44-ed25519 -N "${pw}"     -m RFC4716 -C 'id_mldsa44-ed25519_encrypted' -f 'keys/id_mldsa44-ed25519_encrypted'   -Z chacha20-poly1305@openssh.com
+ssh-keygen -t mldsa44-ed25519 -N ''          -m RFC4716 -C 'id_mldsa44_ed25519'           -f 'keys/id_mldsa44_ed25519'
+ssh-keygen -t mldsa44-ed25519 -N "${pw}"     -m RFC4716 -C 'id_mldsa44_ed25519_encrypted' -f 'keys/id_mldsa44_ed25519_encrypted'   -Z chacha20-poly1305@openssh.com
 
 # CA users
 ssh-keygen -t rsa     -b 4096 -N ''          -m PEM     -C 'id_rsa_pem_signed'            -f 'keys/id_rsa_pem_signed'
@@ -86,8 +86,8 @@ ssh-keygen                    -I "${id}" -n "${pr}"     -s 'keys/ca_user_ecdsa' 
 ssh-keygen -t ed25519         -N ''          -m RFC4716 -C 'id_ed25519_openssh_signed'    -f 'keys/id_ed25519_openssh_signed'
 ssh-keygen                    -I "${id}" -n "${pr}"     -s 'keys/ca_user_ed25519'            'keys/id_ed25519_openssh_signed.pub'
 
-ssh-keygen -t mldsa44-ed25519 -N ''          -m RFC4716 -C 'id_mldsa44-ed25519_signed'    -f 'keys/id_mldsa44-ed25519_signed'
-ssh-keygen                    -I "${id}" -n "${pr}"     -s 'keys/ca_user_mldsa44-ed25519'    'keys/id_mldsa44-ed25519_signed.pub'
+ssh-keygen -t mldsa44-ed25519 -N ''          -m RFC4716 -C 'id_mldsa44_ed25519_signed'    -f 'keys/id_mldsa44_ed25519_signed'
+ssh-keygen                    -I "${id}" -n "${pr}"     -s 'keys/ca_user_mldsa44_ed25519'    'keys/id_mldsa44_ed25519_signed.pub'
 
 cat \
   'keys/id_dsa.pub' \
@@ -107,15 +107,15 @@ cat \
   'keys/id_ed25519_pkcs8_encrypted.pub' \
   'keys/id_ed25519_openssh.pub' \
   'keys/id_ed25519_openssh_encrypted.pub' \
-  'keys/id_mldsa44-ed25519.pub' \
-  'keys/id_mldsa44-ed25519_encrypted.pub' \
+  'keys/id_mldsa44_ed25519.pub' \
+  'keys/id_mldsa44_ed25519_encrypted.pub' \
   > 'openssh_server/authorized_keys'
 
 cat \
   'keys/ca_user_rsa.pub' \
   'keys/ca_user_ecdsa.pub' \
   'keys/ca_user_ed25519.pub' \
-  'keys/ca_user_mldsa44-ed25519.pub' \
+  'keys/ca_user_mldsa44_ed25519.pub' \
   > 'openssh_server/ca_user_keys.pub'
 
 # tests/test_*.c
