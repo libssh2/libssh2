@@ -1230,6 +1230,252 @@ static const struct hostkey_method hostkey_method_ssh_ed25519_cert = {
 
 #endif /* LIBSSH2_ED25519 */
 
+#if LIBSSH2_MLDSA && LIBSSH2_ED25519
+
+static int hostkey_method_ssh_mldsa44_ed25519_dtor(LIBSSH2_SESSION *session,
+                                                   void **abstract)
+{
+    ssh2_mldsa44_ed25519_ctx *mled_ctx =
+        (ssh2_mldsa44_ed25519_ctx *)(*abstract);
+
+    if(mled_ctx)
+        ssh2_mldsa44_ed25519_free(mled_ctx, session);
+
+    *abstract = NULL;
+
+    return 0;
+}
+
+static int
+hostkey_method_ssh_mldsa44_ed25519_init(LIBSSH2_SESSION *session,
+                                        const unsigned char *hostkey_data,
+                                        size_t hostkey_data_len,
+                                        void **abstract)
+{
+    size_t key_len = 0;
+    unsigned char *key = NULL;
+    ssh2_mldsa44_ed25519_ctx *mled_ctx = NULL;
+    struct string_buf buf = { 0 };
+
+    if(*abstract) {
+        hostkey_method_ssh_mldsa44_ed25519_dtor(session, abstract);
+        *abstract = NULL;
+    }
+
+    /* 4 + 19 + 4 + 1344 */
+    if(hostkey_data_len < 1371) {
+        ssh2_deb((session, LIBSSH2_TRACE_ERROR, "host key length too short"));
+        return -1;
+    }
+
+    buf.data = SSH2_UNCONST(hostkey_data);
+    buf.dataptr = buf.data;
+    buf.len = hostkey_data_len;
+
+    if(ssh2_match_string(&buf, "ssh-mldsa44-ed25519"))
+        return -1;
+
+    /* public key */
+    if(ssh2_get_string(&buf, &key, &key_len))
+        return -1;
+
+    if(!ssh2_eob(&buf))
+        return -1;
+
+    if(ssh2_mldsa44_ed25519_new_public(&mled_ctx, session, key, key_len) != 0)
+        return -1;
+
+    *abstract = mled_ctx;
+
+    return 0;
+}
+
+static int
+hostkey_method_ssh_mldsa44_ed25519_init_cert(LIBSSH2_SESSION *session,
+                                             const unsigned char *hostkey_data,
+                                             size_t hostkey_data_len,
+                                             void **abstract)
+{
+    size_t nonce_len = 0;
+    unsigned char *nonce = NULL;
+    size_t key_len = 0;
+    unsigned char *key = NULL;
+    ssh2_mldsa44_ed25519_ctx *mled_ctx = NULL;
+    struct string_buf buf = { 0 };
+
+    if(*abstract) {
+        hostkey_method_ssh_mldsa44_ed25519_dtor(session, abstract);
+        *abstract = NULL;
+    }
+
+    /* 4 + 24 + 4 + 16 + 4 + 1344 */
+    if(hostkey_data_len < 1396) {
+        ssh2_deb((session, LIBSSH2_TRACE_ERROR, "host key length too short"));
+        return -1;
+    }
+
+    buf.data = SSH2_UNCONST(hostkey_data);
+    buf.dataptr = buf.data;
+    buf.len = hostkey_data_len;
+
+    if(ssh2_match_string(&buf, "ssh-mldsa44-ed25519-cert"))
+        return -1;
+
+    /* nonce - must be min of 16 bytes */
+    if(ssh2_get_string(&buf, &nonce, &nonce_len) || nonce_len < 16)
+        return -1;
+
+    /* public key */
+    if(ssh2_get_string(&buf, &key, &key_len))
+        return -1;
+
+    /*
+     * we cannot check for eob here because certs
+     * have more meta data we do not read
+     */
+
+    if(ssh2_mldsa44_ed25519_new_public(&mled_ctx, session, key, key_len) != 0)
+        return -1;
+
+    *abstract = mled_ctx;
+
+    return 0;
+}
+
+static int hostkey_method_ssh_mldsa44_ed25519_initPEM(LIBSSH2_SESSION *session,
+                                                      const char *privkeyfile,
+                                                      const char *privkeyblob,
+                                                      size_t privkeyblob_len,
+                                                      const char *passphrase,
+                                                      void **abstract)
+{
+    ssh2_mldsa44_ed25519_ctx *mled_ctx = NULL;
+
+    if(*abstract) {
+        hostkey_method_ssh_mldsa44_ed25519_dtor(session, abstract);
+        *abstract = NULL;
+    }
+
+    if(ssh2_mldsa44_ed25519_new_priv(&mled_ctx, session,
+                                     privkeyfile, privkeyblob, privkeyblob_len,
+                                     passphrase))
+        return -1;
+
+    *abstract = mled_ctx;
+
+    return 0;
+}
+
+static int
+hostkey_method_ssh_mldsa44_ed25519_sig_verify(LIBSSH2_SESSION *session,
+                                              const unsigned char *sig,
+                                              size_t sig_len,
+                                              const unsigned char *m,
+                                              size_t m_len, void **abstract)
+{
+    ssh2_mldsa44_ed25519_ctx *mled_ctx =
+        (ssh2_mldsa44_ed25519_ctx *)(*abstract);
+    uint8_t m_hash[SSH2_SHA512_DIG_LEN] = { 0 };
+
+    /* Skip past keyname_len(4) + keyname(19){"ssh-mldsa44-ed25519"} +
+       signature_len(4) */
+    if(sig_len <= 27)
+        return -1;
+
+    sig += 27;
+    sig_len -= 27;
+
+    if(!ssh2_hash(SSH2_SHA512_ALG, m, m_len, m_hash, sizeof(m_hash))) {
+        return -1;
+    }
+
+    return ssh2_mldsa44_ed25519_verify(mled_ctx, session,
+                                       sig, sig_len, m_hash, sizeof(m_hash));
+}
+
+static int
+hostkey_method_ssh_mldsa44_ed25519_signv(LIBSSH2_SESSION *session,
+                                         unsigned char **signature,
+                                         size_t *signature_len,
+                                         int veccount,
+                                         const struct iovec datavec[],
+                                         void **abstract)
+{
+    int rc = -1;
+    ssh2_mldsa44_ed25519_ctx *mled_ctx =
+        (ssh2_mldsa44_ed25519_ctx *)(*abstract);
+    ssh2_hash_ctx hash_ctx;
+    int finalize_hash = 0;
+    uint8_t msg_hash[SSH2_SHA512_DIG_LEN] = { 0 };
+    int i = 0;
+
+    if(veccount < 0) {
+        rc = ssh2_err(session, LIBSSH2_ERROR_INVAL, "Negative vector count");
+        goto clean_exit;
+    }
+
+    if(!ssh2_hash_init(&hash_ctx, SSH2_SHA512_ALG)) {
+        rc = ssh2_err(session, LIBSSH2_ERROR_HASH_INIT,
+                      "Couldn't initialize SHA-512 context");
+        goto clean_exit;
+    }
+    finalize_hash = 1;
+
+    for(i = 0; i < veccount; ++i) {
+        if(!ssh2_hash_update(&hash_ctx,
+                             datavec[i].iov_base,
+                             datavec[i].iov_len)) {
+            rc = ssh2_err(session, LIBSSH2_ERROR_HASH_CALC,
+                          "Couldn't update SHA-512");
+            goto clean_exit;
+        }
+    }
+
+    finalize_hash = 0;
+    if(!ssh2_hash_final(&hash_ctx, msg_hash, sizeof(msg_hash))) {
+        rc = ssh2_err(session, LIBSSH2_ERROR_HASH_CALC,
+                      "Couldn't compute SHA-512");
+        goto clean_exit;
+    }
+
+    rc = ssh2_mldsa44_ed25519_sign(mled_ctx, session,
+                                   msg_hash, sizeof(msg_hash),
+                                   signature, signature_len);
+
+clean_exit:
+
+    if(finalize_hash) {
+        (void)ssh2_hash_final(&hash_ctx,
+                              msg_hash, sizeof(msg_hash));
+    }
+
+    return rc;
+}
+
+static const struct hostkey_method hostkey_method_ssh_mldsa44_ed25519 = {
+    "ssh-mldsa44-ed25519",
+    SSH2_SHA512_DIG_LEN,
+    hostkey_method_ssh_mldsa44_ed25519_init,
+    hostkey_method_ssh_mldsa44_ed25519_initPEM,
+    hostkey_method_ssh_mldsa44_ed25519_sig_verify,
+    hostkey_method_ssh_mldsa44_ed25519_signv,
+    NULL, /* encrypt */
+    hostkey_method_ssh_mldsa44_ed25519_dtor,
+};
+
+static const struct hostkey_method hostkey_method_ssh_mldsa44_ed25519_cert = {
+    "ssh-mldsa44-ed25519-cert",
+    SSH2_SHA512_DIG_LEN,
+    hostkey_method_ssh_mldsa44_ed25519_init_cert,
+    hostkey_method_ssh_mldsa44_ed25519_initPEM,
+    hostkey_method_ssh_mldsa44_ed25519_sig_verify,
+    hostkey_method_ssh_mldsa44_ed25519_signv,
+    NULL, /* encrypt */
+    hostkey_method_ssh_mldsa44_ed25519_dtor,
+};
+
+#endif /* LIBSSH2_MLDSA && LIBSSH2_ED25519 */
+
 /*
  * Host Key order matches OpenSSH for compatibility
  */
@@ -1247,6 +1493,9 @@ static const struct hostkey_method *hostkey_methods[] = {
     &hostkey_method_ssh_rsa_sha2_512_cert,
     &hostkey_method_ssh_rsa_sha2_256_cert,
 #endif
+#endif
+#if LIBSSH2_MLDSA && LIBSSH2_ED25519
+    &hostkey_method_ssh_mldsa44_ed25519_cert,
 #endif
 #if LIBSSH2_ED25519
     &hostkey_method_ssh_ed25519,
@@ -1266,6 +1515,9 @@ static const struct hostkey_method *hostkey_methods[] = {
     &hostkey_method_ssh_rsa_cert,
 #endif /* LIBSSH2_RSA_SHA1 */
 #endif /* LIBSSH2_RSA */
+#if LIBSSH2_MLDSA && LIBSSH2_ED25519
+    &hostkey_method_ssh_mldsa44_ed25519,
+#endif
 #if LIBSSH2_DSA
     &hostkey_method_ssh_dss,
 #endif /* LIBSSH2_DSA */
@@ -1330,6 +1582,10 @@ static int hostkey_type(const unsigned char *hostkey, size_t len)
     static const unsigned char ed25519[] = {
         0, 0, 0, 0x0b, 's', 's', 'h', '-', 'e', 'd', '2', '5', '5', '1', '9'
     };
+    static const unsigned char mldsa44_ed25519[] = {
+        0, 0, 0, 0x13, 's', 's', 'h', '-', 'm', 'l', 'd', 's', 'a', '4', '4',
+        '-', 'e', 'd', '2', '5', '5', '1', '9'
+    };
 
     if(len < 11)
         return LIBSSH2_HOSTKEY_TYPE_UNKNOWN;
@@ -1359,6 +1615,9 @@ static int hostkey_type(const unsigned char *hostkey, size_t len)
 
     if(!memcmp(ecdsa_521, hostkey, 23))
         return LIBSSH2_HOSTKEY_TYPE_ECDSA_521;
+
+    if(!memcmp(mldsa44_ed25519, hostkey, 23))
+        return LIBSSH2_HOSTKEY_TYPE_MLDSA44_ED25519;
 
     return LIBSSH2_HOSTKEY_TYPE_UNKNOWN;
 }

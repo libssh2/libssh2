@@ -109,6 +109,10 @@ void ssh2_hmac_cleanup(ssh2_hmac_ctx *ctx);
 #define SSH2_ED25519_PRIVATE_KEY_LEN    64
 #define SSH2_ED25519_SIG_LEN            64
 
+#define SSH2_MLDSA44_SEED_LEN           32
+#define SSH2_MLDSA44_PUBKEY_LEN         1312
+#define SSH2_MLDSA44_SIG_LEN            2420
+
 #define SSH2_EC_P256_PUBLIC_KEY_LEN     65
 #define SSH2_EC_P384_PUBLIC_KEY_LEN     97
 
@@ -255,6 +259,33 @@ int ssh2_ed25519_verify(ssh2_ed25519_ctx *ed_ctx, LIBSSH2_SESSION *session,
 void ssh2_ed25519_free(ssh2_ed25519_ctx *ed_ctx, LIBSSH2_SESSION *session);
 #endif
 #endif /* LIBSSH2_ED25519 */
+
+#if LIBSSH2_MLDSA && LIBSSH2_ED25519
+int ssh2_mldsa44_ed25519_new_public(ssh2_mldsa44_ed25519_ctx **mled_ctx,
+                                    LIBSSH2_SESSION *session,
+                                    const unsigned char *raw_pub_key,
+                                    const size_t key_len);
+
+int ssh2_mldsa44_ed25519_new_priv(ssh2_mldsa44_ed25519_ctx **mled_ctx,
+                                  LIBSSH2_SESSION *session,
+                                  const char *filename,
+                                  const char *blob, size_t blob_len,
+                                  const char *passphrase);
+
+int ssh2_mldsa44_ed25519_sign(ssh2_mldsa44_ed25519_ctx *mled_ctx,
+                              LIBSSH2_SESSION *session,
+                              const uint8_t *hash, size_t hash_len,
+                              uint8_t **out_sig, size_t *out_sig_len);
+int ssh2_mldsa44_ed25519_verify(ssh2_mldsa44_ed25519_ctx *mled_ctx,
+                                LIBSSH2_SESSION *session,
+                                const uint8_t *sig, size_t sig_len,
+                                const uint8_t *hash, size_t hash_len);
+
+#ifndef ssh2_mldsa44_ed25519_free
+void ssh2_mldsa44_ed25519_free(ssh2_mldsa44_ed25519_ctx *mled_ctx,
+                               LIBSSH2_SESSION *session);
+#endif
+#endif /* LIBSSH2_MLDSA && LIBSSH2_ED25519 */
 
 #if LIBSSH2_MLKEM
 int ssh2_mlkem_new(LIBSSH2_SESSION *session,

@@ -444,6 +444,7 @@ typedef struct _LIBSSH2_POLLFD {
 #define LIBSSH2_HOSTKEY_TYPE_ECDSA_384          4
 #define LIBSSH2_HOSTKEY_TYPE_ECDSA_521          5
 #define LIBSSH2_HOSTKEY_TYPE_ED25519            6
+#define LIBSSH2_HOSTKEY_TYPE_MLDSA44_ED25519    7
 
 /* Disconnect Codes (defined by SSH protocol) */
 #define SSH_DISCONNECT_HOST_NOT_ALLOWED_TO_CONNECT          1
@@ -1095,18 +1096,19 @@ LIBSSH2_API LIBSSH2_KNOWNHOSTS *libssh2_knownhost_init(
 #define LIBSSH2_KNOWNHOST_KEYENC_BASE64   (2<<16)
 
 /* type of key (4 bits) */
-#define LIBSSH2_KNOWNHOST_KEY_MASK         (15<<18)
-#define LIBSSH2_KNOWNHOST_KEY_SHIFT        18
-#define LIBSSH2_KNOWNHOST_KEY_RSA1         (1<<18)
-#define LIBSSH2_KNOWNHOST_KEY_SSHRSA       (2<<18)
+#define LIBSSH2_KNOWNHOST_KEY_MASK              (15<<18)
+#define LIBSSH2_KNOWNHOST_KEY_SHIFT             18
+#define LIBSSH2_KNOWNHOST_KEY_RSA1              (1<<18)
+#define LIBSSH2_KNOWNHOST_KEY_SSHRSA            (2<<18)
 #ifndef LIBSSH2_NO_DEPRECATED
-#define LIBSSH2_KNOWNHOST_KEY_SSHDSS       (3<<18)  /* deprecated */
+#define LIBSSH2_KNOWNHOST_KEY_SSHDSS            (3<<18)  /* deprecated */
 #endif
-#define LIBSSH2_KNOWNHOST_KEY_ECDSA_256    (4<<18)
-#define LIBSSH2_KNOWNHOST_KEY_ECDSA_384    (5<<18)
-#define LIBSSH2_KNOWNHOST_KEY_ECDSA_521    (6<<18)
-#define LIBSSH2_KNOWNHOST_KEY_ED25519      (7<<18)
-#define LIBSSH2_KNOWNHOST_KEY_UNKNOWN      (15<<18)
+#define LIBSSH2_KNOWNHOST_KEY_ECDSA_256         (4<<18)
+#define LIBSSH2_KNOWNHOST_KEY_ECDSA_384         (5<<18)
+#define LIBSSH2_KNOWNHOST_KEY_ECDSA_521         (6<<18)
+#define LIBSSH2_KNOWNHOST_KEY_ED25519           (7<<18)
+#define LIBSSH2_KNOWNHOST_KEY_MLDSA44_ED25519   (8<<18)
+#define LIBSSH2_KNOWNHOST_KEY_UNKNOWN           (15<<18)
 
 #ifndef LIBSSH2_NO_DEPRECATED
 LIBSSH2_DEPRECATED(1.2.5, "Use libssh2_knownhost_addc()")

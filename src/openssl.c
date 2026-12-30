@@ -2035,6 +2035,250 @@ int ssh2_ed25519_new_public(ssh2_ed25519_ctx **ed_ctx,
 }
 #endif /* LIBSSH2_ED25519 */
 
+#if LIBSSH2_MLDSA && LIBSSH2_ED25519
+
+void ssh2_mldsa44_ed25519_free(ssh2_mldsa44_ed25519_ctx *mled_ctx,
+                               LIBSSH2_SESSION *session)
+{
+    if(mled_ctx) {
+        EVP_PKEY_free(mled_ctx->ed25519);
+        EVP_PKEY_free(mled_ctx->mldsa44);
+        SSH2_SAFEFREE(session, mled_ctx);
+    }
+}
+
+static int ossl_mldsa44_ed25519_openssh_priv_to_pubkey(
+    LIBSSH2_SESSION *session,
+    struct string_buf *decrypted,
+    char **method,
+    unsigned char **pubkeydata,
+    size_t *pubkeydata_len,
+    ssh2_mldsa44_ed25519_ctx **mled_ctx)
+{
+    static const char method_name[] = "ssh-mldsa44-ed25519";
+    size_t tmp_len = 0;
+    unsigned char *pub_key = NULL;
+    unsigned char *priv_key = NULL;
+    ssh2_mldsa44_ed25519_ctx *ctx = NULL;
+    EVP_PKEY_CTX *mldsa_ctx = NULL;
+    OSSL_PARAM mldsa_params[2] = { 0 };
+    unsigned char *buf = NULL;
+    char *method_buf = NULL;
+    unsigned char *key = NULL;
+    int i = 0;
+    size_t key_len = 0;
+    unsigned char *p = NULL;
+
+    ssh2_deb((session, LIBSSH2_TRACE_AUTH,
+              "Computing ML-DSA-44-ED25519 keys from private key data"));
+
+    if(ssh2_get_string(decrypted, &pub_key, &tmp_len) ||
+       tmp_len != SSH2_MLDSA44_PUBKEY_LEN + SSH2_ED25519_KEY_LEN) {
+        ssh2_err(session, LIBSSH2_ERROR_PROTO, "Wrong public key length");
+        return -1;
+    }
+
+    if(ssh2_get_string(decrypted, &priv_key, &tmp_len) ||
+       tmp_len != SSH2_ED25519_KEY_LEN + SSH2_MLDSA44_SEED_LEN) {
+        ssh2_err(session, LIBSSH2_ERROR_PROTO, "Wrong private key length");
+        goto clean_exit;
+    }
+
+    ctx = SSH2_CALLOC(session, sizeof(*ctx));
+    if(!ctx) {
+        ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                 "Could not allocate ML-DSA-44-ED25519 context");
+        goto clean_exit;
+    }
+
+    mldsa_ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_ML_DSA_44, NULL);
+    if(!mldsa_ctx) {
+        ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                 "Could not create ML-DSA-44 context");
+        goto clean_exit;
+    }
+    if(EVP_PKEY_keygen_init(mldsa_ctx) <= 0) {
+        ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                 "Could not initialize ML-DSA-44 keygen");
+        goto clean_exit;
+    }
+    mldsa_params[0] =
+        OSSL_PARAM_construct_octet_string(OSSL_PKEY_PARAM_ML_DSA_SEED,
+                                          &priv_key[0],
+                                          SSH2_MLDSA44_SEED_LEN);
+    mldsa_params[1] = OSSL_PARAM_construct_end();
+    if(!EVP_PKEY_CTX_set_params(mldsa_ctx, mldsa_params)) {
+        ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                 "Could not set ML-DSA-44 keygen params");
+        goto clean_exit;
+    }
+    if(EVP_PKEY_keygen(mldsa_ctx, &ctx->mldsa44) <= 0) {
+        ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                 "Could not generate ML-DSA-44 key");
+        goto clean_exit;
+    }
+
+    ctx->ed25519 =
+        EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, NULL,
+                                     &priv_key[SSH2_MLDSA44_SEED_LEN],
+                                     SSH2_ED25519_KEY_LEN);
+    if(!ctx->ed25519) {
+        ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                 "Could not create ED25519 key");
+        goto clean_exit;
+    }
+
+    /* comment */
+    if(ssh2_get_string(decrypted, &buf, &tmp_len)) {
+        ssh2_err(session, LIBSSH2_ERROR_PROTO, "Unable to read comment");
+        goto clean_exit;
+    }
+
+    if(tmp_len > 0 && tmp_len <= INT_MAX)
+        ssh2_deb((session, LIBSSH2_TRACE_AUTH, "Key comment: %.*s",
+                  (int)tmp_len, buf));
+
+    /* Padding */
+    i = 1;
+    while(decrypted->dataptr < decrypted->data + decrypted->len) {
+        if(*decrypted->dataptr != i) {
+            ssh2_err(session, LIBSSH2_ERROR_PROTO, "Wrong padding");
+            goto clean_exit;
+        }
+        i++;
+        decrypted->dataptr++;
+    }
+
+    method_buf = SSH2_ALLOC(session, sizeof(method_name));
+    if(!method_buf) {
+        ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                 "Unable to allocate memory for ML-DSA-44-ED25519 key");
+        goto clean_exit;
+    }
+
+    /* Key form is: type_len(4) + type(19) + pub_key_len(4) + pub_key(1344). */
+    key_len = 4 + sizeof(method_name) - 1
+              + 4 + SSH2_MLDSA44_PUBKEY_LEN + SSH2_ED25519_KEY_LEN;
+    key = p = SSH2_CALLOC(session, key_len);
+    if(!key) {
+        ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                 "Unable to allocate memory for ML-DSA-44-ED25519 key");
+        goto clean_exit;
+    }
+
+    ssh2_store_str(&p, method_name, sizeof(method_name) - 1);
+    ssh2_store_str(&p, pub_key,
+                   SSH2_MLDSA44_PUBKEY_LEN + SSH2_ED25519_KEY_LEN);
+
+    memcpy(method_buf, method_name, sizeof(method_name));
+
+    if(pubkeydata)
+        *pubkeydata = key;
+    else
+        SSH2_SAFEFREE(session, key);
+
+    if(pubkeydata_len)
+        *pubkeydata_len = key_len;
+
+    if(method)
+        *method = method_buf;
+    else
+        SSH2_SAFEFREE(session, method_buf);
+
+    if(mled_ctx)
+        *mled_ctx = ctx;
+    else
+        ssh2_mldsa44_ed25519_free(ctx, session);
+
+    EVP_PKEY_CTX_free(mldsa_ctx);
+
+    return 0;
+
+clean_exit:
+
+    if(key)
+        SSH2_SAFEFREE(session, key);
+
+    if(method_buf)
+        SSH2_SAFEFREE(session, method_buf);
+
+    if(mldsa_ctx)
+        EVP_PKEY_CTX_free(mldsa_ctx);
+
+    if(ctx)
+        ssh2_mldsa44_ed25519_free(ctx, session);
+
+    return -1;
+}
+
+int ssh2_mldsa44_ed25519_new_priv(ssh2_mldsa44_ed25519_ctx **mled_ctx,
+                                  LIBSSH2_SESSION *session,
+                                  const char *filename,
+                                  const char *blob, size_t blob_len,
+                                  const char *passphrase)
+{
+    OSSL_INIT_IF_NEEDED();
+
+    return ossl_key_from_openssh(session, (void **)mled_ctx,
+                                 "ssh-mldsa44-ed25519", NULL, NULL, NULL,
+                                 filename, blob, blob_len, passphrase);
+}
+
+int ssh2_mldsa44_ed25519_new_public(ssh2_mldsa44_ed25519_ctx **mled_ctx,
+                                    LIBSSH2_SESSION *session,
+                                    const unsigned char *raw_pub_key,
+                                    const size_t key_len)
+{
+    int rc = -1;
+    ssh2_mldsa44_ed25519_ctx *ctx = NULL;
+
+    if(key_len != SSH2_MLDSA44_PUBKEY_LEN + SSH2_ED25519_KEY_LEN) {
+        rc = ssh2_err(session, LIBSSH2_ERROR_INVAL, "Invalid pubkey length");
+        goto clean_exit;
+    }
+
+    ctx = SSH2_CALLOC(session, sizeof(*ctx));
+    if(!ctx) {
+        rc = ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                      "Could not allocate ML-DSA-44-ED25519 context");
+        goto clean_exit;
+    }
+
+    ctx->mldsa44 = EVP_PKEY_new_raw_public_key(EVP_PKEY_ML_DSA_44, NULL,
+                                               &raw_pub_key[0],
+                                               SSH2_MLDSA44_PUBKEY_LEN);
+    if(!ctx->mldsa44) {
+        rc = ssh2_err(session, LIBSSH2_ERROR_PROTO,
+                      "could not create ML-DSA-44 public key");
+        goto clean_exit;
+    }
+
+    ctx->ed25519 = EVP_PKEY_new_raw_public_key(
+        EVP_PKEY_ED25519, NULL,
+         &raw_pub_key[SSH2_MLDSA44_PUBKEY_LEN],
+         SSH2_ED25519_KEY_LEN);
+    if(!ctx->ed25519) {
+        rc = ssh2_err(session, LIBSSH2_ERROR_PROTO,
+                      "could not create ED25519 public key");
+        goto clean_exit;
+    }
+
+    *mled_ctx = ctx;
+    ctx = NULL;
+
+    rc = 0;
+
+clean_exit:
+
+    if(ctx) {
+        ssh2_mldsa44_ed25519_free(ctx, session);
+    }
+
+    return rc;
+}
+
+#endif /* LIBSSH2_MLDSA && LIBSSH2_ED25519 */
+
 #if LIBSSH2_MLKEM
 
 int ssh2_mlkem_new(LIBSSH2_SESSION *session, int mlkem_size,
@@ -3349,6 +3593,310 @@ clean_exit:
 
 #endif /* LIBSSH2_ED25519 */
 
+#if LIBSSH2_MLDSA && LIBSSH2_ED25519
+
+static int ssh2_mldsa_mprime(LIBSSH2_SESSION *session,
+                             const char *label,
+                             const uint8_t *ctx, size_t ctx_len,
+                             const uint8_t *hash, size_t hash_len,
+                             uint8_t **out_mprime,
+                             size_t *out_mprime_len)
+{
+    static const char prefix[] = "CompositeAlgorithmSignatures2025";
+
+    int rc = -1;
+    uint8_t *mprime = NULL;
+    size_t mprime_len = 0;
+    size_t offset = 0;
+
+    if(!session
+       || !label || strlen(label) == 0
+       || ctx_len > 255 || (ctx_len > 0 && !ctx)
+       || !hash || hash_len != SSH2_SHA512_DIG_LEN
+       || !out_mprime || !out_mprime_len) {
+        rc = ssh2_err(session, LIBSSH2_ERROR_INVAL,
+                      "Invalid message parameters");
+        goto clean_exit;
+    }
+
+    mprime_len =
+        strlen(prefix)
+        + strlen(label)
+        + 1 + ctx_len  /* One byte for ctx length, followed by the context */
+        + hash_len;
+
+    mprime = SSH2_CALLOC(session, mprime_len);
+    if(!mprime) {
+        rc = ssh2_err(session, LIBSSH2_ERROR_ALLOC, "Couldn't allocate M'");
+        goto clean_exit;
+    }
+
+    /* NOLINTNEXTLINE(bugprone-not-null-terminated-result) */
+    memmove(&mprime[offset], prefix, strlen(prefix));
+    offset += strlen(prefix);
+    /* NOLINTNEXTLINE(bugprone-not-null-terminated-result) */
+    memmove(&mprime[offset], label, strlen(label));
+    offset += strlen(label);
+    mprime[offset] = (uint8_t)ctx_len;
+    offset += 1;
+    if(ctx_len) {
+        memmove(&mprime[offset], ctx, ctx_len);
+        offset += ctx_len;
+    }
+    memmove(&mprime[offset], hash, hash_len);
+
+    *out_mprime = mprime;
+    mprime = NULL;
+    *out_mprime_len = mprime_len;
+
+    rc = 0;
+
+clean_exit:
+
+    if(session)
+        SSH2_SAFEFREE(session, mprime);
+
+    return rc;
+}
+
+static const char SSH2_MLDSA44_ED25519_SIGN_LABEL[] =
+    "COMPSIG-MLDSA44-Ed25519-SHA512";
+
+static const OSSL_PARAM SSH2_MLDSA44_ED25519_SIGN_PARAMS[] = {
+    OSSL_PARAM_octet_string(OSSL_SIGNATURE_PARAM_CONTEXT_STRING,
+                            SSH2_UNCONST(SSH2_MLDSA44_ED25519_SIGN_LABEL),
+                            sizeof(SSH2_MLDSA44_ED25519_SIGN_LABEL) - 1),
+    OSSL_PARAM_END
+};
+
+int ssh2_mldsa44_ed25519_sign(ssh2_mldsa44_ed25519_ctx *mled_ctx,
+                              LIBSSH2_SESSION *session,
+                              const uint8_t *hash, size_t hash_len,
+                              uint8_t **out_sig, size_t *out_sig_len)
+{
+    int rc = -1;
+    uint8_t *mprime = NULL;
+    size_t mprime_len = 0;
+    EVP_PKEY_CTX *mldsa44_ctx = NULL;
+    EVP_SIGNATURE *mldsa44_sig = NULL;
+    size_t mldsa44_sig_len = 0;
+    EVP_MD_CTX *ed25519_ctx = NULL;
+    size_t ed25519_sig_len = 0;
+    uint8_t *sig = NULL;
+
+    rc = ssh2_mldsa_mprime(session,
+                           SSH2_MLDSA44_ED25519_SIGN_LABEL,
+                           NULL, 0,
+                           hash, hash_len,
+                           &mprime, &mprime_len);
+    if(rc) {
+        goto clean_exit;
+    }
+
+    mldsa44_ctx = EVP_PKEY_CTX_new_from_pkey(NULL, mled_ctx->mldsa44, NULL);
+    if(!mldsa44_ctx) {
+        rc = ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                      "Couldn't create ML-DSA-44 signing context");
+        goto clean_exit;
+    }
+
+    mldsa44_sig = EVP_SIGNATURE_fetch(NULL, "ML-DSA-44", NULL);
+    if(!mldsa44_sig) {
+        rc = ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                      "Couldn't fetch ML-DSA-44 signature algorithm");
+        goto clean_exit;
+    }
+
+    if(EVP_PKEY_sign_message_init(mldsa44_ctx,
+                                  mldsa44_sig,
+                                  SSH2_MLDSA44_ED25519_SIGN_PARAMS) <= 0) {
+        rc = ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                      "Couldn't initialize ML-DSA-44 signing context");
+        goto clean_exit;
+    }
+
+    if(EVP_PKEY_sign(mldsa44_ctx,
+                     NULL, &mldsa44_sig_len,
+                     mprime, mprime_len) <= 0) {
+        rc = ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                      "Couldn't compute ML-DSA-44 signature size");
+        goto clean_exit;
+    }
+    if(mldsa44_sig_len != SSH2_MLDSA44_SIG_LEN) {
+        rc = ssh2_err(session, LIBSSH2_ERROR_PROTO,
+                      "Unexpected ML-DSA-44 signature size");
+        goto clean_exit;
+    }
+
+    ed25519_ctx = EVP_MD_CTX_new();
+    if(!ed25519_ctx) {
+        rc = ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                      "Couldn't create ED25519 signing context");
+        goto clean_exit;
+    }
+
+    if(!EVP_DigestSignInit(ed25519_ctx, NULL, NULL, NULL, mled_ctx->ed25519)) {
+        rc = ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                      "Couldn't initialize ED25519 signing context");
+        goto clean_exit;
+    }
+
+    if(!EVP_DigestSign(ed25519_ctx,
+                       NULL, &ed25519_sig_len,
+                       mprime, mprime_len)) {
+        rc = ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                      "Couldn't compute ED25519 signature size");
+        goto clean_exit;
+    }
+    if(ed25519_sig_len != SSH2_ED25519_SIG_LEN) {
+        rc = ssh2_err(session, LIBSSH2_ERROR_PROTO,
+                      "Unexpected ED25519 signature size");
+        goto clean_exit;
+    }
+
+    sig = SSH2_CALLOC(session, mldsa44_sig_len + ed25519_sig_len);
+    if(!sig) {
+        rc = ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                      "Couldn't allocate signature");
+        goto clean_exit;
+    }
+
+    if(EVP_PKEY_sign(mldsa44_ctx,
+                     &sig[0], &mldsa44_sig_len,
+                     mprime, mprime_len) <= 0) {
+        rc = ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                      "Couldn't sign using ML-DSA-44");
+        goto clean_exit;
+    }
+    if(mldsa44_sig_len != SSH2_MLDSA44_SIG_LEN) {
+        rc = ssh2_err(session, LIBSSH2_ERROR_PROTO,
+                      "Unexpected ML-DSA-44 signature size (after signing)");
+        goto clean_exit;
+    }
+
+    if(!EVP_DigestSign(ed25519_ctx,
+                       &sig[mldsa44_sig_len], &ed25519_sig_len,
+                       mprime, mprime_len)) {
+        rc = ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                      "Couldn't sign using ED25519");
+        goto clean_exit;
+    }
+    if(ed25519_sig_len != SSH2_ED25519_SIG_LEN) {
+        rc = ssh2_err(session, LIBSSH2_ERROR_PROTO,
+                      "Unexpected ED25519 signature size (after signing)");
+        goto clean_exit;
+    }
+
+    *out_sig = sig;
+    sig = NULL;
+    *out_sig_len = mldsa44_sig_len + ed25519_sig_len;
+
+    rc = 0;
+
+clean_exit:
+
+    SSH2_SAFEFREE(session, sig);
+    EVP_MD_CTX_free(ed25519_ctx);
+    EVP_SIGNATURE_free(mldsa44_sig);
+    EVP_PKEY_CTX_free(mldsa44_ctx);
+    SSH2_SAFEFREE(session, mprime);
+
+    return rc;
+}
+
+int ssh2_mldsa44_ed25519_verify(ssh2_mldsa44_ed25519_ctx *mled_ctx,
+                                LIBSSH2_SESSION *session,
+                                const uint8_t *sig, size_t sig_len,
+                                const uint8_t *hash, size_t hash_len)
+{
+    int rc = -1;
+    uint8_t *mprime = NULL;
+    size_t mprime_len = 0;
+    EVP_PKEY_CTX *mldsa44_ctx = NULL;
+    EVP_SIGNATURE *mldsa44_sig = NULL;
+    EVP_MD_CTX *ed25519_ctx = NULL;
+
+    if(sig_len != SSH2_MLDSA44_SIG_LEN + SSH2_ED25519_SIG_LEN) {
+        rc = ssh2_err(session, LIBSSH2_ERROR_INVAL,
+                      "Invalid signature length");
+        goto clean_exit;
+    }
+
+    rc = ssh2_mldsa_mprime(session,
+                           SSH2_MLDSA44_ED25519_SIGN_LABEL,
+                           NULL, 0,
+                           hash, hash_len,
+                           &mprime, &mprime_len);
+    if(rc) {
+        goto clean_exit;
+    }
+
+    mldsa44_ctx = EVP_PKEY_CTX_new_from_pkey(NULL, mled_ctx->mldsa44, NULL);
+    if(!mldsa44_ctx) {
+        rc = ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                      "Couldn't create ML-DSA-44 verification context");
+        goto clean_exit;
+    }
+
+    mldsa44_sig = EVP_SIGNATURE_fetch(NULL, "ML-DSA-44", NULL);
+    if(!mldsa44_sig) {
+        rc = ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                      "Couldn't fetch ML-DSA-44 signature algorithm");
+        goto clean_exit;
+    }
+
+    if(EVP_PKEY_verify_message_init(mldsa44_ctx,
+                                    mldsa44_sig,
+                                    SSH2_MLDSA44_ED25519_SIGN_PARAMS) <= 0) {
+        rc = ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                      "Couldn't initialize ML-DSA-44 verification context");
+        goto clean_exit;
+    }
+
+    if(EVP_PKEY_verify(mldsa44_ctx,
+                     &sig[0], SSH2_MLDSA44_SIG_LEN,
+                     mprime, mprime_len) <= 0) {
+        rc = ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                      "Couldn't verify ML-DSA-44 signature");
+        goto clean_exit;
+    }
+
+    ed25519_ctx = EVP_MD_CTX_new();
+    if(!ed25519_ctx) {
+        rc = ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                      "Couldn't create ED25519 verification context");
+        goto clean_exit;
+    }
+
+    if(!EVP_DigestVerifyInit(ed25519_ctx, NULL, NULL, NULL,
+                             mled_ctx->ed25519)) {
+        rc = ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                      "Couldn't initialize ED25519 verification context");
+        goto clean_exit;
+    }
+
+    if(!EVP_DigestVerify(ed25519_ctx,
+                         &sig[SSH2_MLDSA44_SIG_LEN], SSH2_ED25519_SIG_LEN,
+                         mprime, mprime_len)) {
+        rc = ssh2_err(session, LIBSSH2_ERROR_ALLOC,
+                      "Couldn't verify ED25519 signature");
+        goto clean_exit;
+    }
+
+    rc = 0;
+
+clean_exit:
+
+    EVP_MD_CTX_free(ed25519_ctx);
+    EVP_SIGNATURE_free(mldsa44_sig);
+    EVP_PKEY_CTX_free(mldsa44_ctx);
+    SSH2_SAFEFREE(session, mprime);
+
+    return rc;
+}
+
+#endif /* LIBSSH2_MLDSA && LIBSSH2_ED25519 */
+
 static int ossl_key_from_openssh(LIBSSH2_SESSION *session,
                                  void **key_ctx,
                                  const char *want_method,
@@ -3445,6 +3993,15 @@ static int ossl_key_from_openssh(LIBSSH2_SESSION *session,
                                                method,
                                                pubkeydata, pubkeydata_len,
                                                (ssh2_ecdsa_ctx **)key_ctx);
+#endif
+#if LIBSSH2_MLDSA && LIBSSH2_ED25519
+    if(SSH2_IS_LITERAL(buf, buf_len, "ssh-mldsa44-ed25519") &&
+       (!want_method || !strcmp("ssh-mldsa44-ed25519", want_method)))
+        rc = ossl_mldsa44_ed25519_openssh_priv_to_pubkey(
+            session, decrypted,
+            method, pubkeydata,
+            pubkeydata_len,
+            (ssh2_mldsa44_ed25519_ctx **)key_ctx);
 #endif
 
     if(rc == LIBSSH2_ERROR_FILE)

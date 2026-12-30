@@ -1144,6 +1144,8 @@ void ssh2_userauth_plain_method(char *method)
         method[sizeof("ecdsa-sha2-nistp256") - 1] = '\0';
     else if(!strcmp("ssh-ed25519-cert-v01@openssh.com", method))
         method[sizeof("ssh-ed25519") - 1] = '\0';
+    else if(!strcmp("ssh-mldsa44-ed25519-cert", method))
+        method[sizeof("ssh-mldsa44-ed25519") - 1] = '\0';
     else if(!strcmp("sk-ecdsa-sha2-nistp256-cert-v01@openssh.com", method)) {
         static const char new_method[] = "sk-ecdsa-sha2-nistp256@openssh.com";
         memcpy(method, new_method, sizeof(new_method));

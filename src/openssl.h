@@ -170,6 +170,14 @@
 # define LIBSSH2_MLKEM 0
 #endif
 
+#if !defined(LIBSSH2_WOLFSSL) && \
+    OPENSSL_VERSION_NUMBER >= 0x30500000L && \
+    !defined(LIBRESSL_VERSION_NUMBER)
+# define LIBSSH2_MLDSA 1
+#else
+# define LIBSSH2_MLDSA 0
+#endif
+
 #ifdef OPENSSL_NO_MD5
 # define LIBSSH2_MD5 0
 #else
@@ -313,6 +321,14 @@ typedef enum {
 #define ssh2_ed25519_free(ed_ctx, session) \
     (EVP_PKEY_free(ed_ctx), (void)(session))
 #endif /* LIBSSH2_ED25519 */
+
+#if LIBSSH2_MLDSA && LIBSSH2_ED25519
+struct ssh2_mldsa44_ed25519_ctx {
+    EVP_PKEY *mldsa44;
+    EVP_PKEY *ed25519;
+};
+typedef struct ssh2_mldsa44_ed25519_ctx ssh2_mldsa44_ed25519_ctx;
+#endif
 
 #define SSH2_CIPHER_T(name)          const EVP_CIPHER *(*(name))(void)
 
