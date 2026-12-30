@@ -574,6 +574,7 @@ static int agent_connect_unix(LIBSSH2_AGENT *agent)
     const char *path;
     struct sockaddr_un s_un;
     size_t plen;
+    libssh2_socket_t fd;
 
     path = agent->identity_agent_path;
     if(!path) {
@@ -583,27 +584,31 @@ static int agent_connect_unix(LIBSSH2_AGENT *agent)
                             "no auth sock variable");
     }
 
-    agent->fd = socket(AF_UNIX, SOCK_STREAM, 0);
-    if(agent->fd < 0)
+    plen = strlen(path);
+    if(!plen)
+        return ssh2_err(agent->session, LIBSSH2_ERROR_AGENT_PROTOCOL,
+                        "SSH_AUTH_SOCK path is empty");
+    if(plen >= sizeof(s_un.sun_path))
+        return ssh2_err(agent->session, LIBSSH2_ERROR_AGENT_PROTOCOL,
+                        "SSH_AUTH_SOCK path too long");
+
+    fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if(fd < 0)
         return ssh2_err(agent->session, LIBSSH2_ERROR_BAD_SOCKET,
                         "failed creating socket");
 
-    plen = strlen(path);
-    if(plen >= sizeof(s_un.sun_path)) {
-        close(agent->fd);
-        return ssh2_err(agent->session, LIBSSH2_ERROR_AGENT_PROTOCOL,
-                        "SSH_AUTH_SOCK path too long");
-    }
-
+    memset(&s_un, 0, sizeof(s_un));
     s_un.sun_family = AF_UNIX;
     memcpy(s_un.sun_path, path, plen);
     s_un.sun_path[plen] = '\0';
 
-    if(connect(agent->fd, (struct sockaddr *)&s_un, sizeof(s_un)) != 0) {
-        close(agent->fd);
+    if(connect(fd, (struct sockaddr *)&s_un, sizeof(s_un))) {
+        close(fd);
         return ssh2_err(agent->session, LIBSSH2_ERROR_AGENT_PROTOCOL,
                         "failed connecting with agent");
     }
+
+    agent->fd = fd;
 
     return LIBSSH2_ERROR_NONE;
 }
@@ -719,11 +724,12 @@ static int agent_transact_unix(LIBSSH2_AGENT *agent,
 
 static int agent_disconnect_unix(LIBSSH2_AGENT *agent)
 {
-    if(close(agent->fd) == -1)
+    int rc = close(agent->fd);
+    agent->fd = LIBSSH2_INVALID_SOCKET;
+
+    if(rc == -1)
         return ssh2_err(agent->session, LIBSSH2_ERROR_SOCKET_DISCONNECT,
                         "failed closing the agent socket");
-
-    agent->fd = LIBSSH2_INVALID_SOCKET;
 
     return LIBSSH2_ERROR_NONE;
 }
@@ -765,6 +771,10 @@ static int agent_sign(LIBSSH2_SESSION *session,
     char *method_name = NULL;
     uint32_t sign_flags = 0;
 
+    /* if no agent has been connected, bail out */
+    if(!agent->ops)
+        return ssh2_err(session, LIBSSH2_ERROR_BAD_USE, "agent not connected");
+
     len = 1 + 4 + 4 + 4;  /* fixed parts */
     if(identity->external.blob_len > UINT32_MAX - len ||
        data_len > UINT32_MAX - len - identity->external.blob_len)
@@ -802,10 +812,6 @@ static int agent_sign(LIBSSH2_SESSION *session,
     /* Make sure to be re-called as a result of EAGAIN. */
     if(*transctx->request != SSH2_AGENTC_SIGN_REQUEST)
         return ssh2_err(session, LIBSSH2_ERROR_BAD_USE, "illegal request");
-
-    /* if no agent has been connected, bail out */
-    if(!agent->ops)
-        return ssh2_err(session, LIBSSH2_ERROR_BAD_USE, "agent not connected");
 
     rc = agent->ops->transact(agent, transctx);
     if(rc)
@@ -923,6 +929,11 @@ static int agent_list_identities(LIBSSH2_AGENT *agent)
     unsigned char *s;
     int rc;
 
+    if(!agent->ops)
+        /* if no agent has been connected, bail out */
+        return ssh2_err(agent->session, LIBSSH2_ERROR_BAD_USE,
+                        "agent not connected");
+
     /* Create a request to list identities */
     if(transctx->state == agent_NB_state_init) {
         transctx->request = SSH2_UNCONST(&c);
@@ -935,11 +946,6 @@ static int agent_list_identities(LIBSSH2_AGENT *agent)
     if(*transctx->request != SSH2_AGENTC_REQUEST_IDENTITIES)
         return ssh2_err(agent->session, LIBSSH2_ERROR_BAD_USE,
                         "illegal agent request");
-
-    if(!agent->ops)
-        /* if no agent has been connected, bail out */
-        return ssh2_err(agent->session, LIBSSH2_ERROR_BAD_USE,
-                        "agent not connected");
 
     rc = agent->ops->transact(agent, transctx);
     if(rc) {
@@ -1130,11 +1136,16 @@ int libssh2_agent_connect(LIBSSH2_AGENT *agent)
     if(!agent)
         return LIBSSH2_ERROR_BAD_USE;
 
+    if(agent->ops || agent->fd != LIBSSH2_INVALID_SOCKET)
+        return ssh2_err(agent->session, LIBSSH2_ERROR_BAD_USE,
+                        "agent already connected");
+
     for(i = 0; agent_supported_backends[i].name; i++) {
-        agent->ops = agent_supported_backends[i].ops;
-        rc = agent->ops->connect_it(agent);
-        if(!rc)
+        rc = agent_supported_backends[i].ops->connect_it(agent);
+        if(!rc) {
+            agent->ops = agent_supported_backends[i].ops;
             return LIBSSH2_ERROR_NONE;
+        }
     }
     return rc;
 }
@@ -1290,8 +1301,12 @@ int libssh2_agent_disconnect(LIBSSH2_AGENT *agent)
     if(!agent)
         return LIBSSH2_ERROR_BAD_USE;
 
-    if(agent->ops && agent->fd != LIBSSH2_INVALID_SOCKET)
-        return agent->ops->disconnect(agent);
+    if(agent->ops && agent->fd != LIBSSH2_INVALID_SOCKET) {
+        int rc = agent->ops->disconnect(agent);
+        if(agent->fd == LIBSSH2_INVALID_SOCKET)
+            agent->ops = NULL;
+        return rc;
+    }
     return LIBSSH2_ERROR_NONE;
 }
 
