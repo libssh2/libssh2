@@ -993,6 +993,73 @@ static int test_transport_empty_payload(void)
     return err > 0;
 }
 
+static LIBSSH2_SEND_FUNC(kbdint_test_send)
+{
+    (void)socket;
+    (void)buffer;
+    (void)flags;
+    (void)abstract;
+
+    return (ssize_t)length;
+}
+
+static LIBSSH2_USERAUTH_KBDINT_RESPONSE_FUNC(kbdint_test_cb)
+{
+    (void)name;
+    (void)name_len;
+    (void)instruction;
+    (void)instruction_len;
+    (void)num_prompts;
+    (void)prompts;
+    (void)responses;
+    (void)abstract;
+}
+
+static int test_userauth_kbdint_multiround_error(void)
+{
+    /* Round 1: valid 0-prompt INFO_REQUEST (17-byte payload, 10-byte pad).
+       Round 2: truncated INFO_REQUEST (4-byte payload, 7-byte pad).
+       Followed by USERAUTH_SUCCESS (1-byte payload, 10-byte pad). */
+    static const unsigned char packets[] = {
+        0, 0, 0, 28, 10, SSH_MSG_USERAUTH_INFO_REQUEST,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 12, 7, SSH_MSG_USERAUTH_INFO_REQUEST, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 12, 10, SSH_MSG_USERAUTH_SUCCESS,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    };
+    LIBSSH2_SESSION *session;
+    int rc;
+    int err = 0;
+
+    session = libssh2_session_init();
+    if(!session)
+        return 1;
+
+    session->send_cb = kbdint_test_send;
+    session->recv_cb = transport_feed_recv;
+    session->socket_state = SSH2_SOCKET_CONNECTED;
+    transport_feed = packets;
+    transport_feed_len = sizeof(packets);
+
+    rc = libssh2_userauth_keyboard_interactive_ex(session, "user", 4,
+                                                  kbdint_test_cb);
+    if(rc != -1 ||
+       libssh2_session_last_errno(session) != LIBSSH2_ERROR_BUFFER_TOO_SMALL ||
+       libssh2_userauth_authenticated(session) ||
+       session->userauth_kybd_state != ssh2_NB_state_idle) {
+        fprintf(stderr, "kbdint round2 fail: rc=%d errno=%d auth=%d\n",
+                rc, libssh2_session_last_errno(session),
+                libssh2_userauth_authenticated(session));
+        err++;
+    }
+
+    libssh2_session_free(session);
+
+    return err > 0;
+}
+
 int main(int argc, char *argv[])
 {
     LIBSSH2_SESSION *session;
@@ -1031,6 +1098,7 @@ int main(int argc, char *argv[])
 #endif
 
     rc |= test_transport_empty_payload();
+    rc |= test_userauth_kbdint_multiround_error();
 
     libssh2_session_free(session);
 
