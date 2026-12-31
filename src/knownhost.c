@@ -1439,7 +1439,8 @@ static int knownhost_writeline(LIBSSH2_KNOWNHOSTS *hosts,
                 ssh2_snprintf(buf, buflen, "%s%s %s %s %s\n", marker, node->name,
                               key_type_name, node->key, node->comment);
             else if(node->comment)
-                ssh2_snprintf(buf, buflen, "%s%s %s %s\n", marker, node->name, node->key,
+                ssh2_snprintf(buf, buflen, "%s%s %s %s\n", marker,
+                             node->name, node->key,
                               node->comment);
             else if(key_type_len)
                 ssh2_snprintf(buf, buflen, "%s%s %s %s\n", marker, node->name,
