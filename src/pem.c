@@ -195,20 +195,31 @@ int ssh2_pem_parse(LIBSSH2_SESSION *session,
        strlen(line) == sizeof(crypt_annotation) - 1 &&
        !memcmp(line, crypt_annotation, sizeof(crypt_annotation) - 1)) {
         const struct crypt_method **all_methods, *cur_method;
+        size_t linelen;
         int i;
 
         if(pem_readline(line, sizeof(line), blob, blob_len, &off))
             goto out;
 
+        linelen = strlen(line);
+        memset(iv, 0, sizeof(iv));
+
         all_methods = ssh2_crypt_methods();
         /* !checksrc! disable EQUALSNULL 1 */
         while((cur_method = *all_methods++) != NULL) {
-            if(*cur_method->pem_annotation &&
-               !memcmp(line, cur_method->pem_annotation,
-                       strlen(cur_method->pem_annotation))) {
+            size_t ann_len = strlen(cur_method->pem_annotation);
+            if(ann_len && linelen >= ann_len &&
+               !memcmp(line, cur_method->pem_annotation, ann_len)) {
+                size_t iv_hex_len = 2 * (size_t)cur_method->iv_len;
+                if(linelen < ann_len + 1 + iv_hex_len ||
+                   line[ann_len] != ',') {
+                    ret = ssh2_err(session, LIBSSH2_ERROR_PROTO,
+                                   "Invalid PEM DEK-Info IV");
+                    goto out;
+                }
                 method = cur_method;
-                memcpy(iv, line + strlen(method->pem_annotation) + 1,
-                       2 * method->iv_len);
+                memcpy(iv, line + ann_len + 1, iv_hex_len);
+                break;
             }
         }
 
