@@ -129,6 +129,12 @@ LIBSSH2_CHANNEL *ssh2_channel_open(LIBSSH2_SESSION *session,
         session->open_data = NULL;
         /* 17 = packet_type(1) + channel_type_len(4) + sender_channel(4) +
            window_size(4) + packet_size(4) */
+        if(channel_type_len > UINT32_MAX - 17U ||
+           message_len > UINT32_MAX - 17U - channel_type_len) {
+            ssh2_err(session, LIBSSH2_ERROR_INVAL,
+                     "channel-open lengths too large");
+            return NULL;
+        }
         session->open_packet_len = channel_type_len + 17;
         session->open_local_channel = ssh2_channel_nextid(session);
 
@@ -363,6 +369,13 @@ static LIBSSH2_CHANNEL *channel_direct_tcpip(LIBSSH2_SESSION *session,
         session->direct_host_len = strlen(host);
         session->direct_shost_len = strlen(shost);
         /* host_len(4) + port(4) + shost_len(4) + sport(4) */
+        if(session->direct_host_len > UINT32_MAX - 16U ||
+           session->direct_shost_len >
+               UINT32_MAX - 16U - session->direct_host_len) {
+            ssh2_err(session, LIBSSH2_ERROR_INVAL,
+                     "direct-tcpip host lengths too large");
+            return NULL;
+        }
         session->direct_message_len =
             session->direct_host_len + session->direct_shost_len + 16;
 
@@ -437,6 +450,13 @@ static LIBSSH2_CHANNEL *channel_direct_streamlocal(LIBSSH2_SESSION *session,
     if(session->direct_state == ssh2_NB_state_idle) {
         session->direct_host_len = strlen(socket_path);
         session->direct_shost_len = strlen(shost);
+        if(session->direct_host_len > UINT32_MAX - 12U ||
+           session->direct_shost_len >
+               UINT32_MAX - 12U - session->direct_host_len) {
+            ssh2_err(session, LIBSSH2_ERROR_INVAL,
+                     "direct-streamlocal lengths too large");
+            return NULL;
+        }
         session->direct_message_len =
             session->direct_host_len + session->direct_shost_len + 12;
 
@@ -514,9 +534,15 @@ static LIBSSH2_LISTENER *channel_forward_listen(LIBSSH2_SESSION *session,
         host = "0.0.0.0";
 
     if(session->fwdLstn_state == ssh2_NB_state_idle) {
-        session->fwdLstn_host_len = (uint32_t)strlen(host);
+        size_t host_len = strlen(host);
         /* 14 = packet_type(1) + request_len(4) + want_replay(1) + host_len(4)
            + port(4) */
+        if(host_len > UINT32_MAX - 14U - (sizeof("tcpip-forward") - 1)) {
+            ssh2_err(session, LIBSSH2_ERROR_INVAL,
+                     "tcpip-forward host length too large");
+            return NULL;
+        }
+        session->fwdLstn_host_len = (uint32_t)host_len;
         session->fwdLstn_packet_len =
             session->fwdLstn_host_len +
             (uint32_t)(sizeof("tcpip-forward") - 1) + 14;
@@ -675,9 +701,14 @@ int ssh2_channel_forward_cancel(LIBSSH2_LISTENER *listener)
     size_t host_len = strlen(listener->host);
     /* 14 = packet_type(1) + request_len(4) + want_replay(1) + host_len(4) +
        port(4) */
-    size_t packet_len = host_len + 14 + sizeof("cancel-tcpip-forward") - 1;
+    size_t packet_len;
     int rc;
     int retcode = 0;
+
+    if(host_len > UINT32_MAX - 14U - (sizeof("cancel-tcpip-forward") - 1))
+        return ssh2_err(session, LIBSSH2_ERROR_INVAL,
+                        "cancel-tcpip-forward host length too large");
+    packet_len = host_len + 14 + sizeof("cancel-tcpip-forward") - 1;
 
     if(listener->chanFwdCncl_state == ssh2_NB_state_idle) {
         ssh2_deb((session, LIBSSH2_TRACE_CONN,
@@ -1285,6 +1316,10 @@ static int channel_x11_req(LIBSSH2_CHANNEL *channel, int single_connection,
         /* 30 = packet_type(1) + channel(4) + x11_req_len(4) + "x11-req"(7) +
            want_reply(1) + single_cnx(1) + proto_len(4) + cookie_len(4) +
            screen_num(4) */
+        if(proto_len > UINT32_MAX - 30U ||
+           cookie_len > UINT32_MAX - 30U - proto_len)
+            return ssh2_err(session, LIBSSH2_ERROR_INVAL,
+                            "x11-req lengths too large");
         channel->reqX11_packet_len = proto_len + cookie_len + 30;
 
         /* Zero the whole thing out */
@@ -1426,14 +1461,16 @@ int ssh2_channel_process_startup(LIBSSH2_CHANNEL *channel,
 
     if(channel->process_state == ssh2_NB_state_idle) {
         /* 10 = packet_type(1) + channel(4) + request_len(4) + want_reply(1) */
-        channel->process_packet_len = request_len + 10;
+        size_t overhead = message ? 14 : 10;
+        if(request_len > UINT32_MAX - overhead ||
+           (message && message_len > UINT32_MAX - overhead - request_len))
+            return ssh2_err(session, LIBSSH2_ERROR_INVAL,
+                            "channel-process request lengths too large");
+        channel->process_packet_len = request_len + overhead;
 
         /* Zero the whole thing out */
         memset(&channel->process_packet_requirev_state, 0,
                sizeof(channel->process_packet_requirev_state));
-
-        if(message)
-            channel->process_packet_len += 4;
 
         ssh2_deb((session, LIBSSH2_TRACE_CONN,
                   "starting request(%s) on channel %u/%u, message=%s",
@@ -2815,6 +2852,9 @@ static int channel_signal(LIBSSH2_CHANNEL *channel,
         /* 20 = packet_type(1) + channel(4) +
                 signal_len + sizeof(signal) - 1 + want_reply(1) +
                 signame_len_len(4) */
+        if(signame_len > UINT32_MAX - 20U)
+            return ssh2_err(session, LIBSSH2_ERROR_INVAL,
+                            "signal name length too large");
         channel->sendsignal_packet_len = 20 + signame_len;
 
         s = channel->sendsignal_packet =
