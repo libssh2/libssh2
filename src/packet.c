@@ -1489,11 +1489,14 @@ int ssh2_packet_require(LIBSSH2_SESSION *session,
             return ret;
         }
         else if(ret == packet_type) {
-            /* Be lazy, let packet_ask pull it out of the brigade */
+            /* It may not match match_buf (e.g. another channel); keep reading
+               unless ssh2_packet_ask() found it or raised a fatal error. */
             ret = ssh2_packet_ask(session, packet_type, data, data_len,
                                   match_ofs, match_buf, match_len);
-            state->start = 0;
-            return ret;
+            if(ret != -1) {
+                state->start = 0;
+                return ret;
+            }
         }
         else if(ret == 0) {
             /* nothing available, wait until data arrives or we time out */
@@ -1607,12 +1610,14 @@ int ssh2_packet_requirev(LIBSSH2_SESSION *session,
                 return ret;
         }
 
-        if(strchr((const char *)packet_types, ret)) {
-            /* Be lazy, let packet_askv() pull it out of the brigade */
-            ret = packet_askv(session, packet_types, data, data_len,
-                              match_ofs, match_buf, match_len);
-            state->start = 0;
-            return ret;
+        if(ret > 0 && strchr((const char *)packet_types, ret)) {
+            /* It may not match match_buf (e.g. another channel); stop only
+               if packet_askv() actually pulled a matching packet. */
+            if(packet_askv(session, packet_types, data, data_len,
+                           match_ofs, match_buf, match_len) == 0) {
+                state->start = 0;
+                return 0;
+            }
         }
     }
 

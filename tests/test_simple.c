@@ -993,6 +993,122 @@ static int test_transport_empty_payload(void)
     return err > 0;
 }
 
+/* Two SSH_MSG_CHANNEL_SUCCESS packets: first for channel 2, then for 1.
+   Each is padded to 16 bytes (packet_length 12, padding_length 6). */
+static const unsigned char two_channel_success[] = {
+    0, 0, 0, 12, 6, SSH_MSG_CHANNEL_SUCCESS, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 12, 6, SSH_MSG_CHANNEL_SUCCESS, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0
+};
+
+static int test_packet_requirev_mismatch(void)
+{
+    static const unsigned char reply_codes[] = {
+        SSH_MSG_CHANNEL_SUCCESS, SSH_MSG_CHANNEL_FAILURE, 0
+    };
+    static const unsigned char ch1[4] = { 0, 0, 0, 1 };
+    static const unsigned char ch2[4] = { 0, 0, 0, 2 };
+    struct packet_requirev_state state;
+    LIBSSH2_SESSION *session;
+    unsigned char *data = NULL;
+    size_t data_len = 0;
+    int rc;
+    int err = 0;
+
+    session = libssh2_session_init();
+    if(!session)
+        return 1;
+
+    session->recv_cb = transport_feed_recv;
+    session->socket_state = SSH2_SOCKET_CONNECTED;
+    libssh2_session_set_blocking(session, 0);
+
+    /* First test EAGAIN when only channel 2's reply has arrived */
+    memset(&state, 0, sizeof(state));
+    transport_feed = two_channel_success;
+    transport_feed_len = 16;
+
+    rc = ssh2_packet_requirev(session, reply_codes, &data, &data_len,
+                              1, ch1, sizeof(ch1), &state);
+    if(rc != LIBSSH2_ERROR_EAGAIN) {
+        fprintf(stderr, "packet_requirev eagain: rc=%d (want %d)\n",
+                rc, LIBSSH2_ERROR_EAGAIN);
+        err++;
+    }
+
+    /* Now channel 1's reply arrives; both replies must reach their owners */
+    transport_feed = two_channel_success + 16;
+    transport_feed_len = 16;
+
+    rc = ssh2_packet_requirev(session, reply_codes, &data, &data_len,
+                              1, ch1, sizeof(ch1), &state);
+    if(rc || !data || data_len < 5 || data[4] != 1) {
+        fprintf(stderr, "packet_requirev ch1: rc=%d (want 0)\n", rc);
+        err++;
+    }
+    if(data)
+        SSH2_SAFEFREE(session, data);
+
+    rc = ssh2_packet_ask(session, SSH_MSG_CHANNEL_SUCCESS, &data, &data_len,
+                         1, ch2, sizeof(ch2));
+    if(rc || !data || data_len < 5 || data[4] != 2) {
+        fprintf(stderr, "packet_requirev ch2 retained: rc=%d (want 0)\n", rc);
+        err++;
+    }
+    if(data)
+        SSH2_FREE(session, data);
+
+    libssh2_session_free(session);
+
+    return err > 0;
+}
+
+static int test_packet_require_mismatch(void)
+{
+    static const unsigned char ch1[4] = { 0, 0, 0, 1 };
+    static const unsigned char ch2[4] = { 0, 0, 0, 2 };
+    struct packet_require_state state;
+    LIBSSH2_SESSION *session;
+    unsigned char *data = NULL;
+    size_t data_len = 0;
+    int rc;
+    int err = 0;
+
+    err = test_packet_requirev_mismatch();
+
+    session = libssh2_session_init();
+    if(!session)
+        return 1;
+
+    memset(&state, 0, sizeof(state));
+    session->recv_cb = transport_feed_recv;
+    session->socket_state = SSH2_SOCKET_CONNECTED;
+    libssh2_session_set_blocking(session, 0);
+    transport_feed = two_channel_success;
+    transport_feed_len = sizeof(two_channel_success);
+
+    rc = ssh2_packet_require(session, SSH_MSG_CHANNEL_SUCCESS,
+                             &data, &data_len, 1, ch1, sizeof(ch1), &state);
+    if(rc || !data || data_len < 5 || data[4] != 1) {
+        fprintf(stderr, "packet_require ch1: rc=%d (want 0)\n", rc);
+        err++;
+    }
+    if(data)
+        SSH2_SAFEFREE(session, data);
+
+    rc = ssh2_packet_ask(session, SSH_MSG_CHANNEL_SUCCESS, &data, &data_len,
+                         1, ch2, sizeof(ch2));
+    if(rc || !data || data_len < 5 || data[4] != 2) {
+        fprintf(stderr, "packet_require ch2 retained: rc=%d (want 0)\n", rc);
+        err++;
+    }
+    if(data)
+        SSH2_FREE(session, data);
+
+    libssh2_session_free(session);
+
+    return err > 0;
+}
+
 int main(int argc, char *argv[])
 {
     LIBSSH2_SESSION *session;
@@ -1031,6 +1147,7 @@ int main(int argc, char *argv[])
 #endif
 
     rc |= test_transport_empty_payload();
+    rc |= test_packet_require_mismatch();
 
     libssh2_session_free(session);
 
