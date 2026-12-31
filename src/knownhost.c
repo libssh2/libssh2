@@ -739,23 +739,24 @@ static int knownhost_check(LIBSSH2_KNOWNHOSTS *hosts,
                     /* hostname and key type match, now compare the keys */
                     if(keylen == strlen(node->key) &&
                        !memcmp(key, node->key, keylen)) {
-                        /* they match! Keep scanning: a @revoked entry for
-                       this key may appear before or after a plain
-                       entry, and it must win over a plain match. */
-                    if(node->revoked) {
-                        if(!revoked)
-                            revoked = node;
-                    }
-                    else if(!matched)
-                        matched = node;
-                    badkey = NULL;
+                        /* they match! Keep scanning: a @revoked entry
+                           for this key may appear before or after a
+                           plain entry, and it must win over a plain
+                           match. */
+                        if(node->revoked) {
+                            if(!revoked)
+                                revoked = node;
+                        }
+                        else if(!matched)
+                            matched = node;
+                        badkey = NULL;
                     }
                     else {
                         /* remember the first node that had a host match but a
                            failed key match since we continue our search from
                            here */
                         if(!node->revoked && !badkey)
-                        badkey = node;
+                            badkey = node;
                     }
                 }
                 match = 0; /* do not count this as a match anymore */
@@ -1441,8 +1442,9 @@ static int knownhost_writeline(LIBSSH2_KNOWNHOSTS *hosts,
 
         if(required_size <= buflen) {
             if(node->comment && key_type_len)
-                ssh2_snprintf(buf, buflen, "%s%s %s %s %s\n", marker, node->name,
-                              key_type_name, node->key, node->comment);
+                ssh2_snprintf(buf, buflen, "%s%s %s %s %s\n",
+                              marker, node->name, key_type_name,
+                              node->key, node->comment);
             else if(node->comment)
                 ssh2_snprintf(buf, buflen, "%s%s %s %s\n", marker,
                              node->name, node->key,
