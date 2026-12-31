@@ -41,7 +41,7 @@ static int check_knownhost_markers(LIBSSH2_SESSION *session,
         {{1, 0}, 2, LIBSSH2_KNOWNHOST_CHECK_MISMATCH},
         {{2, 0}, 1, LIBSSH2_KNOWNHOST_CHECK_NOTFOUND}
     };
-    size_t i;
+    unsigned int i;
 
     for(i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         LIBSSH2_KNOWNHOSTS *knownhosts =
@@ -74,7 +74,7 @@ static int check_knownhost_markers(LIBSSH2_SESSION *session,
         libssh2_knownhost_free(knownhosts);
         if(rc) {
             fprintf(stderr, "knownhost marker case %u failed\n",
-                    (unsigned int)i);
+                    i);
             return 1;
         }
     }
