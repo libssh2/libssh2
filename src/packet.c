@@ -826,6 +826,17 @@ int ssh2_packet_add(LIBSSH2_SESSION *session, unsigned char *data,
              */
 
         case SSH_MSG_EXT_INFO:
+            /* RFC 8308: the server sends EXT_INFO only after NEWKEYS
+               (or after userauth success). During the initial key
+               exchange the transport is still plaintext and
+               unauthenticated, so an EXT_INFO received then must not
+               be allowed to set state (e.g. server-sig-algs, which
+               later drives RSA signature algorithm selection). */
+            if(session->state & SSH2_STATE_INITIAL_KEX) {
+                SSH2_FREE(session, data);
+                session->packAdd_state = ssh2_NB_state_idle;
+                return 0;
+            }
             if(datalen >= 5) {
                 uint32_t nr_extensions = 0;
                 struct string_buf buf;
