@@ -743,13 +743,13 @@ static int knownhost_check(LIBSSH2_KNOWNHOSTS *hosts,
                            for this key may appear before or after a
                            plain entry, and it must win over a plain
                            match. */
+                            badkey = NULL;
                         if(node->revoked) {
                             if(!revoked)
                                 revoked = node;
                         }
                         else if(!matched)
                             matched = node;
-                        badkey = NULL;
                     }
                     else {
                         /* remember the first node that had a host match but a
@@ -1450,7 +1450,8 @@ static int knownhost_writeline(LIBSSH2_KNOWNHOSTS *hosts,
                              node->name, node->key,
                               node->comment);
             else if(key_type_len)
-                ssh2_snprintf(buf, buflen, "%s%s %s %s\n", marker, node->name,
+                ssh2_snprintf(buf, buflen, "%s%s %s %s\n", marker,
+                              node->name,
                              key_type_name, node->key);
             else
                 ssh2_snprintf(buf, buflen, "%s%s %s\n", marker,
