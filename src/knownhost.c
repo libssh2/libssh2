@@ -686,8 +686,9 @@ static int knownhost_check(LIBSSH2_KNOWNHOSTS *hosts,
             case LIBSSH2_KNOWNHOST_TYPE_PLAIN:
                 if(type == LIBSSH2_KNOWNHOST_TYPE_PLAIN)
                     match = knownhost_plain_match(host, node->name);
-                    if(!match && node->revoked)
-                        match = knownhost_pattern_match(host, node->name);
+                if(!match && node->revoked)
+                    match =
+                        knownhost_pattern_match(host, node->name);
                 break;
             case LIBSSH2_KNOWNHOST_TYPE_CUSTOM:
                 if(type == LIBSSH2_KNOWNHOST_TYPE_CUSTOM)
@@ -898,7 +899,8 @@ void libssh2_knownhost_free(LIBSSH2_KNOWNHOSTS *hosts)
  * for the sake of simplicity, we add them as separate hosts with the same
  * key
  */
-static int knownhost_line_legacy(LIBSSH2_KNOWNHOSTS *hosts, int revoked,
+static int knownhost_line_legacy(LIBSSH2_KNOWNHOSTS *hosts,
+                                 int revoked,
                                  const char *host, size_t hostlen,
                                  const char *key_type_name,
                                  size_t key_type_len,
@@ -955,7 +957,8 @@ static int knownhost_line_legacy(LIBSSH2_KNOWNHOSTS *hosts, int revoked,
 }
 
 /* |1|[salt]|[hash] */
-static int knownhost_line_hashed(LIBSSH2_KNOWNHOSTS *hosts, int revoked,
+static int knownhost_line_hashed(LIBSSH2_KNOWNHOSTS *hosts,
+                                 int revoked,
                                  const char *host, size_t hostlen,
                                  const char *key_type_name,
                                  size_t key_type_len,
@@ -1117,12 +1120,14 @@ static int knownhost_line(LIBSSH2_KNOWNHOSTS *hosts, int revoked,
     if(hostlen < 3 || memcmp(host, "|1|", 3))
         /* old style plain text: [name]([,][name])*
            for simplicity, we add them as separate hosts with the same key */
-        return knownhost_line_legacy(hosts, revoked, host, hostlen, key_type_name,
+        return knownhost_line_legacy(hosts, revoked, host,
+                                     hostlen, key_type_name,
                                      key_type_len, key, keylen, key_type,
                                      comment, commentlen);
     else
         /* |1|[salt]|[hash] */
-        return knownhost_line_hashed(hosts, revoked, host, hostlen, key_type_name,
+        return knownhost_line_hashed(hosts, revoked, host,
+                                     hostlen, key_type_name,
                                      key_type_len, key, keylen, key_type,
                                      comment, commentlen);
 }
