@@ -937,6 +937,56 @@ static int test_sftp_statvfs_partial_write(void)
     return err > 0;
 }
 
+static int channel_close_calls;
+
+static LIBSSH2_CHANNEL_CLOSE_FUNC(test_channel_close_cb)
+{
+    (void)session;
+    (void)session_abstract;
+    (void)channel;
+    (void)channel_abstract;
+    channel_close_calls++;
+}
+
+static int test_channel_free_disconnected(void)
+{
+    LIBSSH2_SESSION *session;
+    LIBSSH2_CHANNEL *channel;
+    int rc;
+    int err = 0;
+
+    session = libssh2_session_init();
+    if(!session)
+        return 1;
+
+    channel = SSH2_CALLOC(session, sizeof(*channel));
+    if(!channel) {
+        libssh2_session_free(session);
+        return 1;
+    }
+
+    channel->session = session;
+    channel->close_cb = test_channel_close_cb;
+    ssh2_list_add(&session->channels, &channel->node);
+
+    channel_close_calls = 0;
+    session->socket_state = SSH2_SOCKET_DISCONNECTED;
+    rc = libssh2_channel_free(channel);
+    if(rc) {
+        fprintf(stderr, "channel free disconnected: rc=%d (want 0)\n", rc);
+        err++;
+    }
+    if(channel_close_calls != 1) {
+        fprintf(stderr, "channel free disconnected: "
+                "%d close callback(s) (want 1)\n", channel_close_calls);
+        err++;
+    }
+
+    libssh2_session_free(session);
+
+    return err > 0;
+}
+
 static const unsigned char *transport_feed;
 static size_t transport_feed_len;
 
@@ -1030,6 +1080,7 @@ int main(int argc, char *argv[])
     rc |= test_ssh2_pem_parse_bad_padding();
 #endif
 
+    rc |= test_channel_free_disconnected();
     rc |= test_transport_empty_payload();
 
     libssh2_session_free(session);

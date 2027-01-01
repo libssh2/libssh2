@@ -2627,6 +2627,15 @@ int ssh2_channel_free(LIBSSH2_CHANNEL *channel)
            free from happening */
     }
 
+    /* Without a connection the close above is skipped, but the callback must
+       still run, because it frees the SFTP data */
+    if(!channel->local.close) {
+        channel->local.close = 1;
+
+        if(channel->close_cb)
+            SSH2_CHANNEL_CLOSE(session, channel);
+    }
+
     channel->free_state = ssh2_NB_state_idle;
 
     if(channel->exit_signal)
