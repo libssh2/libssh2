@@ -2892,6 +2892,18 @@ int ssh2_cipher_crypt(ssh2_cipher_ctx *ctx, SSH2_CIPHER_T(algo),
     (void)algo;
     (void)firstlast;
 
+    /* CTR is done one counter block at a time, callers may pass more */
+    if(algo.ctrMode && blocksize > ctx->dwCtrLength) {
+        size_t i;
+        for(i = 0; i < blocksize; i += ctx->dwCtrLength) {
+            if(ssh2_cipher_crypt(ctx, algo, encrypt, block + i,
+                                 SSH2_MIN(ctx->dwCtrLength, blocksize - i),
+                                 firstlast))
+                return -1;
+        }
+        return 0;
+    }
+
     cbInput = (ULONG)blocksize;
 
     if(algo.ctrMode)

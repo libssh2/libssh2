@@ -127,8 +127,8 @@ static void transport_debugdump(LIBSSH2_SESSION *session, const char *desc,
 #define CRYPT_FLAG_R(session, flag) \
     ((session)->remote.crypt && ((session)->remote.crypt->flags & (flag)))
 
-/* transport_decrypt() decrypts 'len' bytes from 'source' to 'dest' in units of
- * blocksize.
+/* transport_decrypt() decrypts 'len' bytes from 'source' to 'dest' in a single
+ * crypt() call.
  *
  * returns 0 on success and negative on failure
  */
@@ -136,49 +136,25 @@ static int transport_decrypt(LIBSSH2_SESSION *session, unsigned char *source,
                              unsigned char *dest, ssize_t len, int firstlast)
 {
     struct transportpacket *p = &session->packet;
-    int blocksize = session->remote.crypt->blocksize;
 
     /* if we get called with a len that is not an even number of blocksizes
        we risk losing those extra bytes. AAD is an exception, since those first
        few bytes are not encrypted so it throws off the rest of the count. */
     if(!CRYPT_FLAG_R(session, SSH2_CRYPT_FLAG_PKTLEN_AAD))
-        assert((len % blocksize) == 0);
+        assert((len % session->remote.crypt->blocksize) == 0);
 
-    while(len > 0) {
-        /* normally decrypt up to blocksize bytes at a time */
-        ssize_t decryptlen = SSH2_MIN(blocksize, len);
-        /* The first block is special (since it needs to be decoded to get the
-           length of the remainder of the block) and takes priority. When the
-           length finally gets to the last blocksize bytes, and there is no
-           more data to come, it is the end. */
-        int lowerfirstlast = IS_FIRST(firstlast) ? FIRST_BLOCK :
-            (len <= blocksize ? firstlast : MIDDLE_BLOCK);
-        /* If the last block would be less than a whole blocksize, combine it
-           with the previous block to make it larger. This ensures that the
-           whole MAC is included in a single decrypt call. */
-        if(CRYPT_FLAG_R(session, SSH2_CRYPT_FLAG_PKTLEN_AAD) &&
-           IS_LAST(firstlast) &&
-           len < blocksize * 2) {
-            decryptlen = len;
-            lowerfirstlast = LAST_BLOCK;
-        }
-
-        if(session->remote.crypt->crypt(session, 0, source, decryptlen,
-                                        &session->remote.crypt_abstract,
-                                        lowerfirstlast)) {
-            SSH2_SAFEFREE(session, p->payload);
-            return LIBSSH2_ERROR_DECRYPT;
-        }
-
-        /* if the crypt() function would write to a given address it
-           would not have to memcpy() and we could avoid this memcpy()
-           too */
-        memcpy(dest, source, decryptlen);
-
-        len -= decryptlen;       /* less bytes left */
-        dest += decryptlen;      /* advance write pointer */
-        source += decryptlen;    /* advance read pointer */
+    /* Decrypt everything in one call, the backends keep the chaining state
+       between calls. The caller only passes FIRST_BLOCK for a single block,
+       and for AES-GCM a LAST_BLOCK call holds the whole authentication tag. */
+    if(session->remote.crypt->crypt(session, 0, source, (size_t)len,
+                                    &session->remote.crypt_abstract,
+                                    firstlast)) {
+        SSH2_SAFEFREE(session, p->payload);
+        return LIBSSH2_ERROR_DECRYPT;
     }
+
+    memcpy(dest, source, (size_t)len);
+
     return LIBSSH2_ERROR_NONE;         /* all is fine */
 }
 
