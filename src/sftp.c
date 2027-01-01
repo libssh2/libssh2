@@ -1081,6 +1081,8 @@ static int sftp_shutdown(LIBSSH2_SFTP *sftp)
         SSH2_SAFEFREE(session, sftp->unlink_packet);
     if(sftp->rename_packet)
         SSH2_SAFEFREE(session, sftp->rename_packet);
+    if(sftp->posix_rename_packet)
+        SSH2_SAFEFREE(session, sftp->posix_rename_packet);
     if(sftp->fstatvfs_packet)
         SSH2_SAFEFREE(session, sftp->fstatvfs_packet);
     if(sftp->statvfs_packet)

@@ -809,6 +809,62 @@ static int test_sftp_mkdir_resume_fail_cleanup(void)
     return err > 0;
 }
 
+static int test_sftp_posix_rename_shutdown_cleanup(void)
+{
+    LIBSSH2_SESSION *session;
+    LIBSSH2_CHANNEL *channel;
+    LIBSSH2_SFTP *sftp;
+    int rc;
+    int err = 0;
+
+    session = libssh2_session_init();
+    if(!session)
+        return 1;
+
+    channel = SSH2_CALLOC(session, sizeof(*channel));
+    sftp = SSH2_CALLOC(session, sizeof(*sftp));
+    if(!channel || !sftp) {
+        if(channel)
+            SSH2_FREE(session, channel);
+        if(sftp)
+            SSH2_FREE(session, sftp);
+        libssh2_session_free(session);
+        return 1;
+    }
+
+    sftp_mkdir_recv_calls = 0;
+    session->recv_cb = test_sftp_mkdir_recv;
+    session->socket_state = SSH2_SOCKET_CONNECTED;
+    libssh2_session_set_blocking(session, 0);
+
+    /* a zero local window makes the write would-block */
+    channel->session = session;
+    ssh2_list_add(&session->channels, &channel->node);
+    sftp->channel = channel;
+    sftp->version = 3;
+    sftp->posix_rename_version = 1;
+
+    rc = libssh2_sftp_posix_rename_ex(sftp, "/a", 2, "/b", 2);
+    if(rc != LIBSSH2_ERROR_EAGAIN || !sftp->posix_rename_packet) {
+        fprintf(stderr, "sftp posix-rename: rc=%d (want %d)\n",
+                rc, LIBSSH2_ERROR_EAGAIN);
+        err++;
+    }
+
+    session->socket_state = SSH2_SOCKET_DISCONNECTED;
+    libssh2_sftp_shutdown(sftp);
+    if(sftp->posix_rename_packet) {
+        fprintf(stderr, "sftp posix-rename: packet leaked on shutdown\n");
+        SSH2_FREE(session, sftp->posix_rename_packet);
+        err++;
+    }
+
+    SSH2_FREE(session, sftp);
+    libssh2_session_free(session);
+
+    return err > 0;
+}
+
 static unsigned char sftp_wire[1024];
 static size_t sftp_wire_len;
 
@@ -1020,6 +1076,7 @@ int main(int argc, char *argv[])
     rc |= test_ssh2_scp_parse_c_fields();
     rc |= test_ssh2_pem_decode_indefinite();
     rc |= test_sftp_mkdir_resume_fail_cleanup();
+    rc |= test_sftp_posix_rename_shutdown_cleanup();
     rc |= test_sftp_statvfs_partial_write();
 #if LIBSSH2_RSA_SHA2
     rc |= test_userauth_sign_algs_fail_cleanup(session);
