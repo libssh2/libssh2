@@ -358,7 +358,7 @@ This release includes the following enhancements and bugfixes:
 - GHA: bump Actions (533a540f #2828)
 - GHA: add autotools mbedTLS 4 job (2f9e833e #2820 #2821 #2284)
 - GHA: merge macOS build jobs into a single one (6370366f #2817 #2797 #2796 #2732)
-- GHA: excercise mbedTLS 4 more (9fb2ff8e #2819 #2284)
+- GHA: exercise mbedTLS 4 more (9fb2ff8e #2819 #2284)
 - GHA: bump locally built crypto backend versions (8e93749d #2802)
 - GHA: restore 3 config lines, but commented out (d7c54711 #2797)
 - GHA: bump cross-platform-actions, FreeBSD 15.2, re-enable 14.5 (9d185614 #2798 #2769)
