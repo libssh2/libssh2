@@ -1296,7 +1296,7 @@ static int channel_x11_req(LIBSSH2_CHANNEL *channel, int single_connection,
                   "proto=%s cookie=%s screen=%d",
                   channel->local.id, channel->remote.id, single_connection,
                   auth_proto ? auth_proto : "MIT-MAGIC-COOKIE-1",
-                  auth_cookie ? auth_cookie : "<random>", screen_number));
+                  auth_cookie ? "<set>" : "<random>", screen_number));
 
         s = channel->reqX11_packet =
             SSH2_ALLOC(session, channel->reqX11_packet_len);
