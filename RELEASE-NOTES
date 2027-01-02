@@ -269,6 +269,7 @@ This release includes the following enhancements and bugfixes:
 - comp: check and avoid overflow in `comp_method_zlib_alloc()` (e8f815d3 #1924)
 - comp: add defensive code if src buffer is empty/null (7bcb223b #1813)
 - comp: use `z_const` when zlib supports it (c03eb8d3 #1555)
+- configure: enable replacing `-I` with `-isystem` in gcc builds (a9fdbce8 #2821 #2820 #1972)
 - configure: drop remaining code dependent on `config.rpath` (8d4bd82c #2150 #2149 #1920)
 - configure: detect OpenSSL via a header the code actually uses (7071b768 #1994)
 - configure: drop redundant gcc-specific `-isystem` logic (a981d10c #1993 #1972)
@@ -281,6 +282,7 @@ This release includes the following enhancements and bugfixes:
 - crypt: fix length underflow on short chacha20-poly1305 packets (15257c08 #2389 GHSA-x4g5-mgfc-cxvv)
 - crypt: fix propagating `get_len()` error code in `ssh2_transport_read()` (12a8bda8 #2393 #2392 #1426 follow: 492bc543)
 - crypt: fix unused static function warnings when most crypto is disabled (a8dd5a2c #1981)
+- crypto: sync docs and `ssh2_ecdsa_create_key()` implementations with usage (4f5381f3 #2803 #2284)
 - crypto: support size_t sizes in hash (WinCNG), hmac (wolfSSL) updates (397ac69b #2731 #2185)
 - crypto: make `ssh2_bn_from_bin()` init the bignum, drop `ssh2_bn_init_from_bin()` (13e1042b #2594 #2583)
 - crypto: fix `LIBSSH2_NO_RSA` to explicitly disable both RSA SHA1/SHA2 (2042863d #2565 #2539)
@@ -306,6 +308,7 @@ This release includes the following enhancements and bugfixes:
 - crypto: drop intermediate macros where possible (c75c7a8b #1971 #860 #1961 follow: ec0a51db)
 - crypto, openssl: drop 4 unused private global functions (b4b005f2 #2260 #698 follow: ed439a29)
 - crypto.h: add prototype for `ssh2_ed25519_free()` (9b72d033 #2558)
+- DEPENDENCIES.md: document required mbedTLS option for multi-threaded use (05dcbf67 #2794 GHSA-jqx3-fprx-r97r)
 - DEPENDENCIES.md: require LibreSSL 3.7.0+ and wolfSSL 5.4.0+ (e4834d10 #2073 #2008)
 - DEPENDENCIES.md: recommend wolfSSL/LibreSSL versions with AES-GCM support (16ef3a27 #2008 #1919 #1918 #1893 #1797 #1718 #1699 #1625 #1550 #1549)
 - DEPENDENCIES.md: set/bump and document minimum versions (772abc7a #1919 #1893)
@@ -313,6 +316,7 @@ This release includes the following enhancements and bugfixes:
 - docker-bridge.ps1: update AppVeyor CI external IP detection endpoint (c2bae821 #2010 #1947)
 - docker-bridge.sh: cap connection and transfer times (de4dda71 #2712 #2711)
 - docker-bridge.sh: use long-form option, show failure, fail on error (528b0d6d)
+- Dockerfile: bump to testing-20261218-slim (a2f0bb1a #2800)
 - Dockerfile: bump to debian:testing-20261104-slim (e6ea528e #2716)
 - Dockerfile: bump to debian:testing-20261020-slim (ce6c52a5 #2680)
 - Dockerfile: copy `ssh_host_*.pub` keys to avoid sshd warnings (e3f18532 #2614)
@@ -351,6 +355,18 @@ This release includes the following enhancements and bugfixes:
 - example/x11: fix messages, buffer sizes, error handling (5b734389 #1886 follow: 32080def)
 - example/x11: fix/simplify node removal (8eaef7c7 #1867 follow: 32080def)
 - example/x11: free session/cleanup (bb3c6bbf #1762)
+- GHA: bump Actions (533a540f #2828)
+- GHA: add autotools mbedTLS 4 job (2f9e833e #2820 #2821 #2284)
+- GHA: merge macOS build jobs into a single one (6370366f #2817 #2797 #2796 #2732)
+- GHA: excercise mbedTLS 4 more (9fb2ff8e #2819 #2284)
+- GHA: bump locally built crypto backend versions (8e93749d #2802)
+- GHA: restore 3 config lines, but commented out (d7c54711 #2797)
+- GHA: bump cross-platform-actions, FreeBSD 15.2, re-enable 14.5 (9d185614 #2798 #2769)
+- GHA: allow disabling autotool/cmake macos builds individually, drop 3 builds (5a962b43 #2797 #2796 #2732)
+- GHA: drop macos libgcrypt tests to ease load on macos runners further (96270bd9 #2796)
+- GHA: drop macos-fix-certs, no longer needed (5616d5d9 #2795)
+- GHA: drop FreeBSD arm64 due to long prereq installs (62acd799 #2769)
+- GHA: install `unzip` for MSYS2 (be3705f5 #2768)
 - GHA: bump to NetBSD 11.1 (7dd3e137)
 - GHA: bump Actions (f50e689a #2747)
 - GHA: bump pip reuse from 6.2.0 to 6.3.0 (8f75cd10 #2746)
@@ -537,8 +553,12 @@ This release includes the following enhancements and bugfixes:
 - INSTALL-CMAKE: update minimum version and links, drop old cmake instructions (fd43ce89 #1873 #1839)
 - INSTALL-CMAKE: fixes build result directories (98cd10d1 #1617)
 - keepalive: verify if `session` is non-NULL (4c8ff933 #2345)
+- kex: replace `-1` error codes with `LIBSSH2_ERROR_KEX_FAILURE` (99b8d1ac #2229)
+- kex: refactor comments for clarity (bd78af40)
+- kex: zero-pad the ECDH secret in the mlkem-nistp hybrids (b3c04ffb #2762 #2633)
+- kex: prioritize `kex_methods` list item by strength (3bfcaac5 #2757 #2750)
 - kex: defer cipher/MAC/comp swap to kex_finish on rekey (5a3462b1 #2681 #2412 #2407)
-- kex: do not match sudo KEX methods from server (22bba2ef #2707 GHSA-92x4-f995-pjxq)
+- kex: do not match sudo KEX methods from server (22bba2ef #2707 GHSA-92x4-f995-pjxq #626 #1327 #1326 follow: 00e2a07e follow: 64a555d6)
 - kex: free mlkem-nistp hybrid shared secret on NEWKEYS EAGAIN (6cf2e3da #2670)
 - kex: clear buffers holding secrets (826fdb28 #2655 #2654 #2653 #1644)
 - kex: drop ML-KEM debug/trace code (9c731b2d #2651 #2633 #2259 #2227 #1644)
@@ -579,6 +599,7 @@ This release includes the following enhancements and bugfixes:
 - keys-generate.sh: group signed keys, drop newlines (e0595be5)
 - keys-generate.sh: allow overriding the username (4dad9717)
 - keys-generate.sh: create directories if missing (cdf94b8b)
+- knownhost: fix raw key comparison in knownhost_check() (abd822ee #2758 #2745)
 - knownhost: use `memcmp()` to compare host keys (44cd1c28 #2745 GHSA-vcj4-mjh7-vqrr)
 - knownhost: match equivalent IPv6 literals (dd47304a #2568 #1398)
 - knownhost: stop determining `keylen` if passed as zero in `libssh2_knownhost_add*()` (7b18532c #2364 #2363 #1641 follow: 4b991b23)
@@ -593,6 +614,8 @@ This release includes the following enhancements and bugfixes:
 - knownhost: fix for short hostnames (704299e9 #1500)
 - knownhost: improve known_hosts parsing and harden _libssh2_base64_encode() (d1c0e14d #1641)
 - knownhost: handle malformed comments in known_hosts parsing #1628 (aa4c7b5b #1629 #1628)
+- libgcrypt: use namespace `lgcr_` (c75422e4 #2812 #2775)
+- libgcrypt: Add reading RSA private keys in the OpenSSH format (4c53ddf3 #2775)
 - libgcrypt: fix `ssh2_bn_set_word()` return value (f0ac38ab #2596 #2595 #1354 follow: 95c824d5 follow: c9d40afa)
 - libgcrypt: tidy up variables names, S-expressions (f7335017 #2555)
 - libgcrypt: guard zero-length datum in `ssh2_dsa_sha1_sign()` (86adba14 #2534)
@@ -606,6 +629,7 @@ This release includes the following enhancements and bugfixes:
 - libgcrypt: bump weak random to strong in `_libssh2_dh_key_pair()` (776be9f9 #1929 #149 follow: f7daf318)
 - libgcrypt: add support for RSA SHA-256/SHA-512 (f4642222 #1600)
 - libgcrypt, mbedtls, openssl: validate DH public value (fcf83078 #2239 GHSA-m9rg-h9jv-9gvh)
+- libgcrypt, pem: wipe temporary RSA private-key and KDF buffers on exit (6019f6f0 #2751)
 - libssh2_base64_decode: add deprecation warning (cf3aac1a)
 - libssh2_poll: add deprecated attribute, drop from no-deprecated builds (94d4a2d1 #1838 #1266 follow: 2b8038e1 follow: b1414503)
 - libssh2_poll_channel_read: improve documentation on return values (9ece2b2b #1983 #1977)
@@ -630,6 +654,9 @@ This release includes the following enhancements and bugfixes:
 - mac: fix `mac_method_none_init()` to set `free_key` #1951 (91b0d464 #1952 #1951)
 - man: document availability of `libssh2_publickey_*` functions (dabe1e36 #2139)
 - mansyntax.sh: revert a change to unhide `man` error output (c343f06b #982)
+- mbedtls: drop local `mbed_write_mpint()` in favor of `ssh2_store_bignum_bytes()` (5d029b66 #2818 #2284)
+- mbedtls: replace mbedtls alloc with standard ones (8469eb30 #2815 #2559 #2284)
+- mbedtls: switch to PSA Crypto API, add support for mbedTLS 4.x (a1983fc3 #2284 #2277)
 - mbedtls: fix `-Wunused-variable` when building with `LIBSSH2_NO_RSA` (738c2ac4 #2623)
 - mbedtls: use `ssh2_zero_free()` where applicable (b15d84b3 #2563 #2544)
 - mbedtls: merge local function `mbed_parse_eckey()` into its sole caller (a794df66 #2562 #385 #2379 follow: 5528f3da)
@@ -663,6 +690,7 @@ This release includes the following enhancements and bugfixes:
 - mbedtls, openssl: verify success of low-level DH operations (d837d563 #2155)
 - mbedtls, wincng: make var names consistent, drop magic numbers (4d4f15ba #2376)
 - mbedtls, wincng: rename `*_safe_free()` to `*_zero_free()` (d152c13e #2208)
+- misc: wipe OpenSSH private-key buffers before freeing (49d44ac8 #2766)
 - misc: fall back to POSIX `gettimeofday()` unconditionally on non-Windows (0d998d16 #2494)
 - misc: drop `ssh2_gettimeofday()`, no longer used (694d38e3 #2493 #2490)
 - misc: replace `gettimeofday()` with `ssh2_now()` in `ssh2_deb_low()` (a43dc6d5 #2490 #2489)
@@ -784,6 +812,8 @@ This release includes the following enhancements and bugfixes:
 - packet: fix type mismatch in "reason code" (13a71451 #1706)
 - packet, sftp: replace `strlen()` on literals with `sizeof()` (2eeae1e0 #2432 #752 #2400 #2224 #1179 follow: 88a960a8 follow: bc4e619e)
 - packet.h: delete two orphan function prototypes (db8e79fa #2267)
+- pem: fail when a key file has no PEM header (6c8a243a #2774 #2388)
+- pem: reject indefinite-length DER in `pem_read_asn1_length()` (41d8bb69 #2702 #2028)
 - pem: free cipher context on invalid padding in `ssh2_pem_parse()` (ba116d0e #2690)
 - pem: cap accepted KDF rounds in `pem_parse_data_openssh()` (5d27ee28 #2657 GHSA-vc97-vgww-qggv)
 - pem: reduce static scope, use more `sizeof()` (89fa7a94 #2441)
@@ -840,6 +870,8 @@ This release includes the following enhancements and bugfixes:
 - scripts: minor fixes and improvements (f2ec1f2f #2265)
 - scripts: move `maketgz`, `git2news.pl` from root to scripts directory (07ffced7 #1918)
 - scripts: fix shellcheck SC2046 warnings (f97fb271 #1739)
+- SECURITY.md: sync up some sections with curl's (17e9a36a #2783)
+- SECURITY.md: low/medium issues to be reported/fixed in public (b032a152 #2778)
 - SECURITY.md: use GitHub PVR as the channel for security reports, drop email (505f7b2b #2413)
 - SECURITY.md: update with points not considered vulnerabilities (a6efe2bc #1835)
 - SECURITY.md: mention GitHub PVR as an option (5bd1baed #1664)
@@ -857,6 +889,7 @@ This release includes the following enhancements and bugfixes:
 - session: null checks to quiet fuzzer (c090b696 #1556)
 - session_fixture: fix to skip AES-CBC/CTR tests if not supported or disabled (84cffeaf #2507)
 - session_fixture: re-enable algos disabled for mbedTLS, the issue is fixed now (571653ba #2446 #969 #793 #1758 follow: 7487dcf4 follow: 9ecb22da)
+- sftp: resume short writes instead of resending the request (c21c2cba #2736)
 - sftp: clear attributes on STATUS OK reply in `sftp_fstat()` (dd154670 #2729)
 - sftp: reject NAME reply to SYMLINK request in `sftp_symlink()` (6125bfe5 #2675)
 - sftp: fix double free after failed write in `sftp_mkdir()` (b9254798 #2706)
@@ -956,6 +989,7 @@ This release includes the following enhancements and bugfixes:
 - test_hostkey_hash: fix `-Wformat-truncation` with gcc-16 (36d38812 #2099 #2096)
 - test_hostkey_hash: silence `-Wformat-truncation` in `calculate_digest()` (837ce2f1 #2096)
 - test_read: fix to close and free channel on error (a1d2ca5d #2108)
+- test_simple: delete test blob with no transparent reproducer (94fe6f20 #2793 #2687)
 - test_simple: make `test_ssh2_dh_validate()` portable (a951e066 #2595 #2239)
 - test_simple: cast to avoid `-Wsign-conversion` (clang-tidy) (764de73f #2418 #2417 #2239)
 - test_simple: fix to check test result (4013a3fe #1973)
@@ -963,8 +997,11 @@ This release includes the following enhancements and bugfixes:
 - test_ssh2: fix detecting connect failure (2e69ba25 #1854)
 - test_ssh2, examples: bump to SHA-256 fingerprints (6f3c640d #2445)
 - test_ssh2, examples: avoid crash on NULL fingerprint (f784c21d #2179 #2174)
+- test_sshd.test: limit sshd to ipv4 localhost (42e3e67e #2784)
 - test_sshd.test: add RSA and ECDSA `HostCertificate` options (7498e661 #2612 #2539)
 - test_sshd.test: sync an option with `sshd_config` used in `Dockerfile` (cae4e3f8 #2481 #1024 follow: d4690e95)
+- tests: bump two test keys from P-256 to P-384 (e313172f #2811)
+- tests: honor `OPENSSH_SERVER_PORT` in test_ssh2 (da1f651d #2780 #2773 #2771 #2770)
 - tests: retry '(-43): Failed getting banner' flaky failures (2233bf95 #2662 #2603)
 - tests: set `PerSourcePenalties` for sshd, bump debug level to 2 (4ab391ec #2650 #2649 #2621)
 - tests: dump container sshd log for test failures (45aa5c5f #2621 #2484 #2174 #1720)
@@ -1004,6 +1041,7 @@ This release includes the following enhancements and bugfixes:
 - tests/.gitignore: delete two stray entries (1bc6e2c3 #1718)
 - tests/cmake: suppress stderr in `if` expression (c7541acd #2642)
 - tests/openssh_fixture: fix to close socket on connect failure (5ddc5997 #1855)
+- tidy-up: miscellaneous (99f3ebb4 #2830)
 - tidy-up: prefer `host key` in two words for human-readable text (14fbba96 #2618)
 - tidy-up: miscellaneous (967a24b3 #2617 #397 follow: 7a26697e)
 - tidy-up: prefer term 'container' over 'docker' (2ded2f95 #2609 #2605)
@@ -1180,22 +1218,23 @@ This release would not have looked like this without help, code, reports and
 advice from friends like these:
 
   Adrian Moran, afldl on github, Afonso Januário, Aldo Ristori, Amy Lin,
-  Anders Borum, Asaf Meizner, baigeb, Behzod Abdullayev, Bruce Dang,
+  Anders Borum, Asaf Meizner, baigeb, Behzod Abdullayev, Bruce Dang, cabbry,
   Chen Zhengzhe, Chris Emsen, Christian Ghisler, Christoph Reiter, d3x0r,
   Dan Fandrich, Daniel Stenberg, dapickle on github, Darren Carreras,
   dependabot[bot], Dhiraj Mishra, DigitalCyberSoft, Dmitry Savintsev,
   Eli Schwartz, Evgeny Grin, Ezequiel Ruiz, Fabian Bäumer, Feodor Fitsner,
-  filtede98, geral-victor on github, Hananto Adi, Haruki Oyama, Hemant Jadhav,
-  Huang Rui, hyunjiHong on github, Jacob Barthelmeh, Jay Satiro, Job Snijders,
+  filtede98, geral-victor on github, Hananto Adi, Hansaem Wi, Haruki Oyama,
+  Haruki Oyama (Waseda University), Hemant Jadhav, hlein on github, Huang Rui,
+  hyunjiHong on github, Jacob Barthelmeh, Jay Satiro, Job Snijders,
   Joren Afman, Josh Brobst, Joshua Rogers, Justin Smith, Kai Pastor, kalt2212,
   Karnakar Reddy, Kian Kasad, Kit Knox, Krisscut on github, Lars Nordin,
   Lexi Haley, Liu Xing Yu, Lucas Queiroz, Lukas Dürrenberger, lv2dev,
   Makise Kurisu, manus-use on github, manusjs on github, Marc Hörsken,
   Marcel Raad, Marcus Brinkmann, Martin Nowak, Mateusz Gierblinski,
-  Matthias Aßhauer, Michael Buckley, Mухтар Воблоев, nnarayanamurthy on github,
-  Nora-Qiu, Oblivionsage, Oliver Chang, Omkar Bhor, oss-patch,
-  Pascal Neuperger, Patrick Monnerat, Paul Howarth, Pedro Masteguin,
-  Pier Carlo Cadoppi, Pramod Kumar, Przemysław Tomaszewski,
+  Matthias Aßhauer, Michael Buckley, Mухтар Воблоев, Nava, Nikhil Bharti,
+  nnarayanamurthy on github, Nora-Qiu, Oblivionsage, OFF OFF, Oliver Chang,
+  Omkar Bhor, oss-patch, Pascal Neuperger, Patrick Monnerat, Paul Howarth,
+  Pedro Masteguin, Pier Carlo Cadoppi, Pramod Kumar, Przemysław Tomaszewski,
   pyscripter on github, QcN3ep, R6502 on github (Michael), Rainer Jung,
   Ralf Mueller, Raul Tambre, Ravikanth, Raynaud Simon, RELAUNCH DEPT.,
   RuiZhi Zhang, Ryan Kelley, Sebastien Tardif, Seojun Lee, sergey1369,
@@ -1203,5 +1242,5 @@ advice from friends like these:
   Syed Abdul Khaliq, t31m0 on github, timelyslot on gitHub, TristanInSec,
   trustytrojan, Trzik on github, Viktor Szakats, Vladimir Eli Tokarev,
   vnth4nhnt from CyStack, Voidsip, Wilfried Pascault, Will Cosgrove,
-  wlk-worker 魏乐康, yaotushaozhu on github, Yaroslav Rosomakho, Yin Luming,
-  Ze Sheng
+  wlk-worker 魏乐康, yaotushaozhu on github, Yaroslav Rosomakho,
+  Yegor Yefremov, Yin Luming, Ze Sheng
