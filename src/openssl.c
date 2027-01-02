@@ -1001,6 +1001,9 @@ int ssh2_cipher_crypt(ssh2_cipher_ctx *ctx, SSH2_CIPHER_T(algo), int encrypt,
             unsigned char buf2[EVP_MAX_BLOCK_LENGTH];
             int outb;
             ret = EVP_CipherFinal(*ctx, buf2, &outb);
+            /* EVP_CipherFinal() returns 1 on success */
+            if(is_aesgcm && ret != 1)
+                ret = -1;
 #else
             ret = EVP_Cipher(*ctx, NULL, NULL, 0); /* final */
 #endif
