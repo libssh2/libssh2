@@ -10,10 +10,10 @@ int test(LIBSSH2_SESSION *session)
 #if LIBSSH2_RSA && (defined(LIBSSH2_OPENSSL) || defined(LIBSSH2_WOLFSSL) || \
                     defined(LIBSSH2_LIBGCRYPT))
     /* set in Dockerfile */
-    return test_auth_pubkey(session, 0,
+    return test_auth_pubkey(session, TEST_AUTH_FROMMEM,
                             "libssh2",
                             NULL,
-                            "keys/id_rsa_openssh.pub",
+                            NULL,
                             "keys/id_rsa_openssh");
 #else
     (void)session;
