@@ -297,6 +297,349 @@ static int test_knownhost_check_raw_key(LIBSSH2_SESSION *session)
     return err;
 }
 
+/* The argument checks of the known-host API are never made to reject
+   anything by the rest of the test suite: every call it makes is a
+   well-formed one. The three functions below drive each documented
+   rejection of libssh2_knownhost_addc(), libssh2_knownhost_check()
+   and libssh2_knownhost_readline() once, so that a check that stops
+   rejecting is noticed.
+
+   KNOWNHOST_MAX_LEN in src/knownhost.c, not a public constant. */
+#define TEST_KNOWNHOST_MAX_LEN (1024 * 1024)
+
+static int test_knownhost_addc_bad_args(LIBSSH2_SESSION *session)
+{
+    static const char key[] =
+        "AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f";
+    const int plain =
+        LIBSSH2_KNOWNHOST_TYPE_PLAIN |
+        LIBSSH2_KNOWNHOST_KEYENC_BASE64 |
+        LIBSSH2_KNOWNHOST_KEY_ED25519;
+    const int sha1 =
+        LIBSSH2_KNOWNHOST_TYPE_SHA1 |
+        LIBSSH2_KNOWNHOST_KEYENC_BASE64 |
+        LIBSSH2_KNOWNHOST_KEY_ED25519;
+    LIBSSH2_KNOWNHOSTS *hosts;
+    char *big;
+    int err = 0;
+    int rc;
+    size_t i;
+
+    struct addc_case {
+        const char *what;
+        int use_hosts;
+        const char *host;
+        const char *salt;
+        const char *key;
+        size_t keylen;
+        int typemask;
+        int expected;
+    };
+    static const struct addc_case cases[] = {
+        { "no collection", 0, "host.example.com", NULL,
+          key, sizeof(key) - 1, 0, LIBSSH2_ERROR_BAD_USE },
+        { "no host", 1, NULL, NULL,
+          key, sizeof(key) - 1, 0, LIBSSH2_ERROR_BAD_USE },
+        { "no key", 1, "host.example.com", NULL,
+          NULL, sizeof(key) - 1, 0, LIBSSH2_ERROR_BAD_USE },
+        { "zero key length", 1, "host.example.com", NULL,
+          key, 0, 0, LIBSSH2_ERROR_BAD_USE },
+        { "no key type", 1, "host.example.com", NULL,
+          key, sizeof(key) - 1,
+          LIBSSH2_KNOWNHOST_TYPE_PLAIN | LIBSSH2_KNOWNHOST_KEYENC_BASE64,
+          LIBSSH2_ERROR_INVAL },
+        { "no host type", 1, "host.example.com", NULL,
+          key, sizeof(key) - 1,
+          LIBSSH2_KNOWNHOST_KEYENC_BASE64 | LIBSSH2_KNOWNHOST_KEY_ED25519,
+          LIBSSH2_ERROR_METHOD_NOT_SUPPORTED },
+        { "sha1 host without salt", 1, "aG9zdA==", NULL,
+          key, sizeof(key) - 1, 0 /* replaced with sha1 below */,
+          LIBSSH2_ERROR_INVAL },
+        { "sha1 host that is not base64", 1, "=", "c2FsdA==",
+          key, sizeof(key) - 1, 0 /* replaced with sha1 below */,
+          LIBSSH2_ERROR_INVAL },
+        { "sha1 salt that is not base64", 1, "aG9zdA==", "=",
+          key, sizeof(key) - 1, 0 /* replaced with sha1 below */,
+          LIBSSH2_ERROR_INVAL }
+    };
+
+    if(libssh2_knownhost_init(NULL)) {
+        fprintf(stderr, "libssh2_knownhost_init(NULL) returned a "
+                "collection\n");
+        return 1;
+    }
+
+    hosts = libssh2_knownhost_init(session);
+    if(!hosts) {
+        fprintf(stderr, "libssh2_knownhost_init() failed\n");
+        return 1;
+    }
+
+    for(i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        int typemask = cases[i].typemask ? cases[i].typemask : plain;
+
+        if(!strncmp(cases[i].what, "sha1", 4))
+            typemask = sha1;
+
+        rc = libssh2_knownhost_addc(cases[i].use_hosts ? hosts : NULL,
+                                    cases[i].host, cases[i].salt,
+                                    cases[i].key, cases[i].keylen,
+                                    NULL, 0, typemask, NULL);
+        if(rc != cases[i].expected) {
+            fprintf(stderr, "knownhost_addc(%s): expected %d got %d\n",
+                    cases[i].what, cases[i].expected, rc);
+            err = 1;
+        }
+    }
+
+    /* a host name and a key longer than the internal limit are rejected
+       on length alone, before anything is copied */
+    big = malloc(TEST_KNOWNHOST_MAX_LEN + 2);
+    if(!big) {
+        fprintf(stderr, "knownhost_addc: out of memory\n");
+        libssh2_knownhost_free(hosts);
+        return 1;
+    }
+    memset(big, 'a', TEST_KNOWNHOST_MAX_LEN + 1);
+    big[TEST_KNOWNHOST_MAX_LEN + 1] = '\0';
+
+    rc = libssh2_knownhost_addc(hosts, big, NULL, key, sizeof(key) - 1,
+                                NULL, 0, plain, NULL);
+    if(rc != LIBSSH2_ERROR_OUT_OF_BOUNDARY) {
+        fprintf(stderr, "knownhost_addc(long host): expected %d got %d\n",
+                LIBSSH2_ERROR_OUT_OF_BOUNDARY, rc);
+        err = 1;
+    }
+
+    rc = libssh2_knownhost_addc(hosts, "host.example.com", NULL, big,
+                                TEST_KNOWNHOST_MAX_LEN + 1, NULL, 0,
+                                plain, NULL);
+    if(rc != LIBSSH2_ERROR_OUT_OF_BOUNDARY) {
+        fprintf(stderr, "knownhost_addc(long key): expected %d got %d\n",
+                LIBSSH2_ERROR_OUT_OF_BOUNDARY, rc);
+        err = 1;
+    }
+
+    /* the salt of a hashed host is length-checked the same way */
+    rc = libssh2_knownhost_addc(hosts, "aG9zdA==", big, key, sizeof(key) - 1,
+                                NULL, 0, sha1, NULL);
+    if(rc != LIBSSH2_ERROR_OUT_OF_BOUNDARY) {
+        fprintf(stderr, "knownhost_addc(long salt): expected %d got %d\n",
+                LIBSSH2_ERROR_OUT_OF_BOUNDARY, rc);
+        err = 1;
+    }
+
+    free(big);
+    libssh2_knownhost_free(hosts);
+
+    return err;
+}
+
+static int test_knownhost_check_bad_args(LIBSSH2_SESSION *session)
+{
+    static const char key[] =
+        "AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f";
+    const int plain =
+        LIBSSH2_KNOWNHOST_TYPE_PLAIN |
+        LIBSSH2_KNOWNHOST_KEYENC_BASE64 |
+        LIBSSH2_KNOWNHOST_KEY_ED25519;
+    LIBSSH2_KNOWNHOSTS *hosts;
+    char longhost[300];
+    char *big;
+    int err = 0;
+    int rc;
+
+    hosts = libssh2_knownhost_init(session);
+    if(!hosts) {
+        fprintf(stderr, "libssh2_knownhost_init() failed\n");
+        return 1;
+    }
+
+    rc = libssh2_knownhost_check(NULL, "host.example.com", key,
+                                 sizeof(key) - 1, plain, NULL);
+    if(rc != LIBSSH2_KNOWNHOST_CHECK_FAILURE) {
+        fprintf(stderr, "knownhost_check(no collection): expected %d got %d\n",
+                LIBSSH2_KNOWNHOST_CHECK_FAILURE, rc);
+        err = 1;
+    }
+
+    rc = libssh2_knownhost_check(hosts, NULL, key, sizeof(key) - 1,
+                                 plain, NULL);
+    if(rc != LIBSSH2_KNOWNHOST_CHECK_FAILURE) {
+        fprintf(stderr, "knownhost_check(no host): expected %d got %d\n",
+                LIBSSH2_KNOWNHOST_CHECK_FAILURE, rc);
+        err = 1;
+    }
+
+    rc = libssh2_knownhost_check(hosts, "host.example.com", NULL,
+                                 sizeof(key) - 1, plain, NULL);
+    if(rc != LIBSSH2_KNOWNHOST_CHECK_FAILURE) {
+        fprintf(stderr, "knownhost_check(no key): expected %d got %d\n",
+                LIBSSH2_KNOWNHOST_CHECK_FAILURE, rc);
+        err = 1;
+    }
+
+    /* a SHA1-hashed host cannot be given as the input to look up */
+    rc = libssh2_knownhost_check(hosts, "aG9zdA==", key, sizeof(key) - 1,
+                                 LIBSSH2_KNOWNHOST_TYPE_SHA1 |
+                                 LIBSSH2_KNOWNHOST_KEYENC_BASE64 |
+                                 LIBSSH2_KNOWNHOST_KEY_ED25519, NULL);
+    if(rc != LIBSSH2_KNOWNHOST_CHECK_MISMATCH) {
+        fprintf(stderr, "knownhost_check(sha1 input): expected %d got %d\n",
+                LIBSSH2_KNOWNHOST_CHECK_MISMATCH, rc);
+        err = 1;
+    }
+
+    /* '[host]:port' is built in a fixed buffer, so a host name that does
+       not fit has to be refused instead of truncated */
+    memset(longhost, 'a', sizeof(longhost) - 1);
+    longhost[sizeof(longhost) - 1] = '\0';
+
+    rc = libssh2_knownhost_checkp(hosts, longhost, 22, key, sizeof(key) - 1,
+                                  plain, NULL);
+    if(rc != LIBSSH2_KNOWNHOST_CHECK_FAILURE) {
+        fprintf(stderr, "knownhost_checkp(long host): expected %d got %d\n",
+                LIBSSH2_KNOWNHOST_CHECK_FAILURE, rc);
+        err = 1;
+    }
+
+    big = malloc(TEST_KNOWNHOST_MAX_LEN + 2);
+    if(!big) {
+        fprintf(stderr, "knownhost_check: out of memory\n");
+        libssh2_knownhost_free(hosts);
+        return 1;
+    }
+    memset(big, 'a', TEST_KNOWNHOST_MAX_LEN + 1);
+    big[TEST_KNOWNHOST_MAX_LEN + 1] = '\0';
+
+    rc = libssh2_knownhost_check(hosts, "host.example.com", big,
+                                 TEST_KNOWNHOST_MAX_LEN + 1, plain, NULL);
+    if(rc != LIBSSH2_KNOWNHOST_CHECK_FAILURE) {
+        fprintf(stderr, "knownhost_check(long key): expected %d got %d\n",
+                LIBSSH2_KNOWNHOST_CHECK_FAILURE, rc);
+        err = 1;
+    }
+
+    free(big);
+    libssh2_knownhost_free(hosts);
+
+    return err;
+}
+
+static int test_knownhost_readline_rejects(LIBSSH2_SESSION *session)
+{
+    static const char longline_tail[] =
+        " ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYH\n";
+    LIBSSH2_KNOWNHOSTS *hosts;
+    char longline[320];
+    char *big;
+    int err = 0;
+    int rc;
+    size_t i;
+
+    struct line_case {
+        const char *what;
+        const char *line;
+        int expected;
+    };
+    static const struct line_case cases[] = {
+        /* lines that are skipped rather than stored */
+        { "empty line", "", LIBSSH2_ERROR_NONE },
+        { "newline only", "\n", LIBSSH2_ERROR_NONE },
+        { "blanks only", " \t", LIBSSH2_ERROR_NONE },
+        { "comment", "# host.example.com ssh-ed25519 AAAA\n",
+          LIBSSH2_ERROR_NONE },
+        { "indented comment", "\t# comment\n", LIBSSH2_ERROR_NONE },
+        /* lines that are refused */
+        { "host without key", "host.example.com\n",
+          LIBSSH2_ERROR_METHOD_NOT_SUPPORTED },
+        { "host with blanks but no key", "host.example.com   ",
+          LIBSSH2_ERROR_METHOD_NOT_SUPPORTED },
+        { "key too short", "host.example.com ssh-rsa AAAA\n",
+          LIBSSH2_ERROR_METHOD_NOT_SUPPORTED },
+        { "key type without a key",
+          "host.example.com ssh-ed25519-but-no-key-at-all\n",
+          LIBSSH2_ERROR_METHOD_NOT_SUPPORTED }
+    };
+
+    hosts = libssh2_knownhost_init(session);
+    if(!hosts) {
+        fprintf(stderr, "libssh2_knownhost_init() failed\n");
+        return 1;
+    }
+
+    rc = libssh2_knownhost_readline(NULL, "host.example.com ssh-rsa AAAA", 29,
+                                    LIBSSH2_KNOWNHOST_FILE_OPENSSH);
+    if(rc != LIBSSH2_ERROR_BAD_USE) {
+        fprintf(stderr, "knownhost_readline(no collection): expected %d "
+                "got %d\n", LIBSSH2_ERROR_BAD_USE, rc);
+        err = 1;
+    }
+
+    rc = libssh2_knownhost_readline(hosts, NULL, 0,
+                                    LIBSSH2_KNOWNHOST_FILE_OPENSSH);
+    if(rc != LIBSSH2_ERROR_BAD_USE) {
+        fprintf(stderr, "knownhost_readline(no line): expected %d got %d\n",
+                LIBSSH2_ERROR_BAD_USE, rc);
+        err = 1;
+    }
+
+    /* LIBSSH2_KNOWNHOST_FILE_OPENSSH is the only store format there is */
+    rc = libssh2_knownhost_readline(hosts, "host.example.com ssh-rsa AAAA",
+                                    29, LIBSSH2_KNOWNHOST_FILE_OPENSSH + 1);
+    if(rc != LIBSSH2_ERROR_METHOD_NOT_SUPPORTED) {
+        fprintf(stderr, "knownhost_readline(bad store): expected %d got %d\n",
+                LIBSSH2_ERROR_METHOD_NOT_SUPPORTED, rc);
+        err = 1;
+    }
+
+    for(i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        rc = libssh2_knownhost_readline(hosts, cases[i].line,
+                                        strlen(cases[i].line),
+                                        LIBSSH2_KNOWNHOST_FILE_OPENSSH);
+        if(rc != cases[i].expected) {
+            fprintf(stderr, "knownhost_readline(%s): expected %d got %d\n",
+                    cases[i].what, cases[i].expected, rc);
+            err = 1;
+        }
+    }
+
+    /* a legacy line copies each comma-separated name into a 256 byte
+       buffer, so a longer name has to be refused before the copy */
+    memset(longline, 'a', 260);
+    memcpy(longline + 260, longline_tail, sizeof(longline_tail));
+
+    rc = libssh2_knownhost_readline(hosts, longline, 260 + 49,
+                                    LIBSSH2_KNOWNHOST_FILE_OPENSSH);
+    if(rc != LIBSSH2_ERROR_METHOD_NOT_SUPPORTED) {
+        fprintf(stderr, "knownhost_readline(long name): expected %d got %d\n",
+                LIBSSH2_ERROR_METHOD_NOT_SUPPORTED, rc);
+        err = 1;
+    }
+
+    big = malloc(TEST_KNOWNHOST_MAX_LEN + 2);
+    if(!big) {
+        fprintf(stderr, "knownhost_readline: out of memory\n");
+        libssh2_knownhost_free(hosts);
+        return 1;
+    }
+    memset(big, 'a', TEST_KNOWNHOST_MAX_LEN + 1);
+    big[TEST_KNOWNHOST_MAX_LEN + 1] = '\0';
+
+    rc = libssh2_knownhost_readline(hosts, big, TEST_KNOWNHOST_MAX_LEN + 1,
+                                    LIBSSH2_KNOWNHOST_FILE_OPENSSH);
+    if(rc != LIBSSH2_ERROR_OUT_OF_BOUNDARY) {
+        fprintf(stderr, "knownhost_readline(long line): expected %d got %d\n",
+                LIBSSH2_ERROR_OUT_OF_BOUNDARY, rc);
+        err = 1;
+    }
+
+    free(big);
+    libssh2_knownhost_free(hosts);
+
+    return err;
+}
+
 static int test_ssh2_dh_validate(void)
 {
     struct tbn {
@@ -1014,6 +1357,9 @@ int main(int argc, char *argv[])
     rc = test_ssh2_base64_decode(session);
     rc |= test_knownhost_ipv6(session);
     rc |= test_knownhost_check_raw_key(session);
+    rc |= test_knownhost_addc_bad_args(session);
+    rc |= test_knownhost_check_bad_args(session);
+    rc |= test_knownhost_readline_rejects(session);
     rc |= test_ssh2_dh_validate();
     rc |= test_ssh2_bn_from_bin();
     rc |= test_ssh2_scp_parse_c_fields();
