@@ -13,7 +13,7 @@ We aim to support these or later versions:
 - mbedTLS        3.6.0 (2024-03-27)
 - OpenSSL        1.1.1 (2018-09-11)
 - Windows        Vista 6.0 (2006-11-08 - 2012-04-10)
-- wolfSSL        5.4.0 (2022-07-11)
+- wolfSSL        5.7.0 (2024-03-20)
 - zlib           1.2.5.2 (2011-12-11)
 
 ## mbedTLS

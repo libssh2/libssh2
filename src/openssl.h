@@ -108,8 +108,8 @@
 
 #ifdef LIBSSH2_WOLFSSL
 #  define SSH2_CRYPTO_ENGINE_NAME "wolfSSL"
-#  if LIBWOLFSSL_VERSION_HEX < 0x05004000
-#    error "wolfSSL 5.4.0 or greater required"
+#  if LIBWOLFSSL_VERSION_HEX < 0x05007000
+#    error "wolfSSL 5.7.0 or greater required"
 #  endif
 #  ifndef HAVE_ECC
 #    error "wolfSSL ECC support is required"

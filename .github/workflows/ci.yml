@@ -259,7 +259,6 @@ jobs:
           - { compiler: clang, arch: arm64, crypto: OpenSSL-3-from-source   , build: 'CM', zlib: 'ON', image: ubuntu-24.04, container: 'podman' }
           - { compiler: gcc  , arch: amd64, crypto: OpenSSL-111-from-source , build: 'CM', zlib: 'ON', image: ubuntu-26.04 }
           - { compiler: clang, arch: amd64, crypto: wolfSSL-from-source     , build: 'CM', zlib: 'ON', image: ubuntu-26.04, container: 'podman' }
-          - { compiler: clang, arch: amd64, crypto: wolfSSL-from-source-prev, build: 'CM', zlib: 'ON', image: ubuntu-26.04 }
     env:
       CC: ${{ matrix.compiler == 'clang-tidy' && 'clang' || matrix.compiler }}
       MATRIX_ARCH: ${{ matrix.compiler == 'clang-tidy' && 'arm64' || matrix.arch }}
@@ -288,8 +287,6 @@ jobs:
       OPENSSL111_SHA256: cf3098950cb4d853ad95c0841f1f9c6d3dc102dccfcacd521d93925208b76ac8
       WOLFSSL_VERSION: 5.9.6
       WOLFSSL_SHA256: e22c032dd03c637f27907b56284d5f17cd3d811ec149fe25cefc6909179a56a2
-      WOLFSSL_VERSION_PREV: 5.5.4
-      WOLFSSL_SHA256_PREV: b7ee150e49def77c765bc02aac92ddeb0bebefd4cb12aa263d8f95e405221fb8
 
     steps:
       - name: 'install architecture'
@@ -492,11 +489,6 @@ jobs:
       - name: 'install wolfSSL from source'
         if: ${{ startsWith(matrix.crypto, 'wolfSSL-from-source') }}
         run: |
-          if [ "${MATRIX_CRYPTO}" != 'wolfSSL-from-source' ]; then
-            WOLFSSL_VERSION="${WOLFSSL_VERSION_PREV}"
-            WOLFSSL_SHA256="${WOLFSSL_SHA256_PREV}"
-            options='-DWOLFSSL_OPENSSLEXTRA=ON'
-          fi
           curl --disable --fail --silent --show-error --connect-timeout 15 --max-time 120 --retry 6 --retry-connrefused \
             --location --proto-redir =https "https://github.com/wolfSSL/wolfssl/archive/v${WOLFSSL_VERSION}-stable.tar.gz" --output pkg.bin
           sha256sum pkg.bin | tee /dev/stderr | grep -wF -- "${WOLFSSL_SHA256}" >/dev/null && tar -xzf pkg.bin && rm -f pkg.bin
