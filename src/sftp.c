@@ -1606,15 +1606,17 @@ static ssize_t sftp_read(LIBSSH2_SFTP_HANDLE *handle,
             unsigned char *data;
             size_t data_len = 0;
             uint32_t rc32;
+            int short_read;
 
             if(chunk->lefttosend) {
                 /* if the chunk still has data left to send, we should not wait
                    for an ACK for it yet */
                 if(bytes_in_buffer > 0)
                     return bytes_in_buffer;
-                else  /* we should never reach this point */
-                    return ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
-                                    "sftp_read() internal error");
+
+                /* only outdated responses so far, send the rest first */
+                sftp->read_state = ssh2_NB_state_sent;
+                return sftp_read(handle, buffer, buffer_size);
             }
 
             rc = sftp_packet_requirev(sftp, 2, read_responses,
@@ -1633,6 +1635,17 @@ static ssize_t sftp_read(LIBSSH2_SFTP_HANDLE *handle,
             else if(rc < 0) {
                 sftp->read_state = ssh2_NB_state_sent2;
                 return rc;
+            }
+
+            if(chunk->offset != filep->offset) {
+                /* requested before a short response moved the offset, a new
+                   request for the right offset is further down the list */
+                SSH2_FREE(session, data);
+                next = ssh2_list_next(&chunk->node);
+                ssh2_list_remove(&chunk->node);
+                SSH2_FREE(session, chunk);
+                chunk = next;
+                continue;
             }
 
             /*
@@ -1665,17 +1678,6 @@ static ssize_t sftp_read(LIBSSH2_SFTP_HANDLE *handle,
                 }
 
             case SSH_FXP_DATA:
-                if(chunk->offset != filep->offset) {
-                    /* This could happen if the server returns less bytes than
-                       requested, which should not happen for normal files.
-                       See:
-                       https://datatracker.ietf.org/doc/html/draft-ietf-secsh-filexfer-02#section-6.4
-                     */
-                    SSH2_FREE(session, data);
-                    return ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
-                                    "Read Packet At Unexpected Offset");
-                }
-
                 rc32 = ssh2_ntohu32(data + 5);
                 if(rc32 > (data_len - 9)) {
                     SSH2_FREE(session, data);
@@ -1692,11 +1694,7 @@ static ssize_t sftp_read(LIBSSH2_SFTP_HANDLE *handle,
                                     "FXP_READ response too big");
                 }
 
-                if(rc32 != chunk->len)
-                    /* a short read does not imply end of file, but we must
-                       adjust the offset_sent since it was advanced with a
-                       full chunk->len before */
-                    filep->offset_sent -= (chunk->len - rc32);
+                short_read = rc32 != chunk->len;
 
                 if((bytes_in_buffer + rc32) > buffer_size) {
                     /* figure out the overlap amount */
@@ -1729,6 +1727,16 @@ static ssize_t sftp_read(LIBSSH2_SFTP_HANDLE *handle,
                 next = ssh2_list_next(&chunk->node);
                 ssh2_list_remove(&chunk->node);
                 SSH2_FREE(session, chunk);
+
+                if(short_read) {
+                    /* Not necessarily the end of file. Make the next call
+                       request data from where this response ended. */
+                    filep->offset_sent = filep->offset + filep->data_left;
+                    if(!bytes_in_buffer)
+                        return ssh2_err(session, LIBSSH2_ERROR_SFTP_PROTOCOL,
+                                        "Empty FXP_READ response");
+                    return bytes_in_buffer;
+                }
 
                 /* check if we have space left in the buffer
                  * and either continue to the next chunk or stop
