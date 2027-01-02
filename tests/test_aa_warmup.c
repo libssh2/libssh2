@@ -12,9 +12,11 @@ int test(LIBSSH2_SESSION *session)
 {
     size_t len = 0;
     int type = 0;
-    const char *hostkey = libssh2_session_hostkey(session, &len, &type);
 
-    (void)hostkey;
+    fprintf(stdout, "libssh2_version(0): %s\n", libssh2_version(0));
+    fprintf(stdout, "libssh2_build_options(): %s\n", libssh2_build_options());
+
+    (void)libssh2_session_hostkey(session, &len, &type);
 
     fprintf(stdout,
             "libssh2_session_hostkey() returned len, type: %ld, %d\n",
