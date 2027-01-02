@@ -213,18 +213,21 @@ static int transport_fullpacket(LIBSSH2_SESSION *session,
             int etm = remote_mac->etm;
             size_t mac_len = remote_mac->mac_len;
             if(etm)  /* store hash here */
-                remote_mac->hash(session, macbuf,
-                                 session->remote.seqno,
-                                 p->payload, p->total_num - mac_len,
-                                 NULL, 0,
-                                 &session->remote.mac_abstract);
+                rc = remote_mac->hash(session, macbuf,
+                                      session->remote.seqno,
+                                      p->payload, p->total_num - mac_len,
+                                      NULL, 0,
+                                      &session->remote.mac_abstract);
             else  /* store hash here */
-                remote_mac->hash(session, macbuf,
-                                 session->remote.seqno,
-                                 p->init, 5,
-                                 p->payload,
-                                 session->fullpacket_payload_len,
-                                 &session->remote.mac_abstract);
+                rc = remote_mac->hash(session, macbuf,
+                                      session->remote.seqno,
+                                      p->init, 5,
+                                      p->payload,
+                                      session->fullpacket_payload_len,
+                                      &session->remote.mac_abstract);
+            if(rc)
+                return ssh2_err(session, LIBSSH2_ERROR_MAC_FAILURE,
+                                "Failed to calculate remote MAC");
 
             /* Compare the calculated hash with the MAC we read from
              * the network. The read one is at the end of the payload
@@ -1207,7 +1210,7 @@ int ssh2_transport_send(LIBSSH2_SESSION *session,
                                packet_length, NULL, 0,
                                &session->local.mac_abstract))
                 return ssh2_err(session, LIBSSH2_ERROR_MAC_FAILURE,
-                                "Failed to calculate MAC");
+                                "Failed to calculate local MAC");
         }
 
         if(CRYPT_FLAG_L(session, SSH2_CRYPT_FLAG_REQUIRES_FULL_PACKET)) {
@@ -1282,7 +1285,7 @@ int ssh2_transport_send(LIBSSH2_SESSION *session,
                                   packet_length, NULL, 0,
                                   &session->local.mac_abstract))
             return ssh2_err(session, LIBSSH2_ERROR_MAC_FAILURE,
-                            "Failed to calculate MAC");
+                            "Failed to calculate local MAC");
     }
 
     session->local.seqno++;
