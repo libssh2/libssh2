@@ -123,6 +123,33 @@ static struct libssh2_knownhost *knownhost_to_external(struct known_host *node)
 
 #define KNOWNHOST_MAX_LEN  (1024 * 1024)
 
+/* Fields written verbatim into an OpenSSH known_hosts line must not be
+   able to break out of their field: whitespace or control characters in
+   the host, key type or base64 key would shift the remaining fields,
+   and a CR or LF in any field, including the comment, would inject a
+   whole extra known_hosts line when the collection is written to a
+   file and read back. */
+static int knownhost_field_has_space(const char *str, size_t len)
+{
+    size_t i;
+    for(i = 0; i < len; i++) {
+        unsigned char c = (unsigned char)str[i];
+        if(c <= ' ' || c == 0x7f)
+            return 1;
+    }
+    return 0;
+}
+
+static int knownhost_field_has_newline(const char *str, size_t len)
+{
+    size_t i;
+    for(i = 0; i < len; i++) {
+        if(str[i] == '\n' || str[i] == '\r')
+            return 1;
+    }
+    return 0;
+}
+
 static int knownhost_add(LIBSSH2_KNOWNHOSTS *hosts,
                          const char *host, const char *salt,
                          const char *key_type_name, size_t key_type_len,
@@ -150,6 +177,22 @@ static int knownhost_add(LIBSSH2_KNOWNHOSTS *hosts,
     if(hostlen > KNOWNHOST_MAX_LEN ||
        keylen > KNOWNHOST_MAX_LEN)
         return LIBSSH2_ERROR_OUT_OF_BOUNDARY;
+
+    /* The host is written verbatim unless it is SHA1-hashed, in which
+       case it is base64-decoded here and re-encoded on write. A raw
+       key is base64-encoded before storage, so only a base64 key is
+       checked. The comment may contain spaces, but no CR or LF. */
+    if(((typemask & LIBSSH2_KNOWNHOST_TYPE_MASK) !=
+        LIBSSH2_KNOWNHOST_TYPE_SHA1 &&
+        knownhost_field_has_space(host, hostlen)) ||
+       ((typemask & LIBSSH2_KNOWNHOST_KEYENC_BASE64) &&
+        knownhost_field_has_space(key, keylen)) ||
+       (key_type_name &&
+        knownhost_field_has_space(key_type_name, key_type_len)) ||
+       (comment && knownhost_field_has_newline(comment, commentlen)))
+        return ssh2_err(hosts->session, LIBSSH2_ERROR_INVAL,
+                        "Known-host field contains whitespace or "
+                        "control characters");
 
     /* make sure we have a key type set */
     if(!(typemask & LIBSSH2_KNOWNHOST_KEY_MASK))
