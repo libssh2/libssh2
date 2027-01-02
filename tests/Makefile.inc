@@ -31,6 +31,10 @@ CONTAINER_TESTS = \
   test_auth_pubkey_ok_ed25519_openssh_signed \
   test_auth_pubkey_ok_ed25519_pkcs8 \
   test_auth_pubkey_ok_ed25519_pkcs8_encrypted \
+  test_auth_pubkey_ok_mldsa44_ed25519_openssh \
+  test_auth_pubkey_ok_mldsa44_ed25519_openssh_encrypted \
+  test_auth_pubkey_ok_mldsa44_ed25519_openssh_mem \
+  test_auth_pubkey_ok_mldsa44_ed25519_openssh_signed \
   test_auth_pubkey_ok_rsa_openssh \
   test_auth_pubkey_ok_rsa_openssh_encrypted \
   test_auth_pubkey_ok_rsa_pem \
@@ -78,16 +82,16 @@ EXTRA_DIST = \
   keys/ca_host_ecdsa.pub \
   keys/ca_host_ed25519 \
   keys/ca_host_ed25519.pub \
-  keys/ca_host_mldsa44-ed25519 \
-  keys/ca_host_mldsa44-ed25519.pub \
+  keys/ca_host_mldsa44_ed25519 \
+  keys/ca_host_mldsa44_ed25519.pub \
   keys/ca_host_rsa \
   keys/ca_host_rsa.pub \
   keys/ca_user_ecdsa \
   keys/ca_user_ecdsa.pub \
   keys/ca_user_ed25519 \
   keys/ca_user_ed25519.pub \
-  keys/ca_user_mldsa44-ed25519 \
-  keys/ca_user_mldsa44-ed25519.pub \
+  keys/ca_user_mldsa44_ed25519 \
+  keys/ca_user_mldsa44_ed25519.pub \
   keys/ca_user_rsa \
   keys/ca_user_rsa.pub \
   keys/id_dsa \
@@ -118,13 +122,13 @@ EXTRA_DIST = \
   keys/id_ed25519_pkcs8.pub \
   keys/id_ed25519_pkcs8_encrypted \
   keys/id_ed25519_pkcs8_encrypted.pub \
-  keys/id_mldsa44-ed25519 \
-  keys/id_mldsa44-ed25519.pub \
-  keys/id_mldsa44-ed25519_encrypted \
-  keys/id_mldsa44-ed25519_encrypted.pub \
-  keys/id_mldsa44-ed25519_signed \
-  keys/id_mldsa44-ed25519_signed-cert.pub \
-  keys/id_mldsa44-ed25519_signed.pub \
+  keys/id_mldsa44_ed25519 \
+  keys/id_mldsa44_ed25519.pub \
+  keys/id_mldsa44_ed25519_encrypted \
+  keys/id_mldsa44_ed25519_encrypted.pub \
+  keys/id_mldsa44_ed25519_signed \
+  keys/id_mldsa44_ed25519_signed-cert.pub \
+  keys/id_mldsa44_ed25519_signed.pub \
   keys/id_rsa_openssh \
   keys/id_rsa_openssh.pub \
   keys/id_rsa_openssh_encrypted \
@@ -154,9 +158,9 @@ EXTRA_DIST = \
   openssh_server/ssh_host_ed25519_key \
   openssh_server/ssh_host_ed25519_key-cert.pub \
   openssh_server/ssh_host_ed25519_key.pub \
-  openssh_server/ssh_host_mldsa44-ed25519_key \
-  openssh_server/ssh_host_mldsa44-ed25519_key-cert.pub \
-  openssh_server/ssh_host_mldsa44-ed25519_key.pub \
+  openssh_server/ssh_host_mldsa44_ed25519_key \
+  openssh_server/ssh_host_mldsa44_ed25519_key-cert.pub \
+  openssh_server/ssh_host_mldsa44_ed25519_key.pub \
   openssh_server/ssh_host_rsa_key \
   openssh_server/ssh_host_rsa_key-cert.pub \
   openssh_server/ssh_host_rsa_key.pub \

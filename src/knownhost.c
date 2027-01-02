@@ -1007,6 +1007,8 @@ static int knownhost_line(LIBSSH2_KNOWNHOSTS *hosts,
 
         if(!strncmp(key_type_name, "ssh-ed25519", key_type_len))
             key_type = LIBSSH2_KNOWNHOST_KEY_ED25519;
+        else if(!strncmp(key_type_name, "ssh-mldsa44-ed25519", key_type_len))
+            key_type = LIBSSH2_KNOWNHOST_KEY_MLDSA44_ED25519;
         else if(!strncmp(key_type_name, "ecdsa-sha2-nistp256", key_type_len))
             key_type = LIBSSH2_KNOWNHOST_KEY_ECDSA_256;
         else if(!strncmp(key_type_name, "ecdsa-sha2-nistp384", key_type_len))
@@ -1260,6 +1262,10 @@ static int knownhost_writeline(LIBSSH2_KNOWNHOSTS *hosts,
     case LIBSSH2_KNOWNHOST_KEY_ED25519:
         key_type_name = "ssh-ed25519";
         key_type_len = 11;
+        break;
+    case LIBSSH2_KNOWNHOST_KEY_MLDSA44_ED25519:
+        key_type_name = "ssh-mldsa44-ed25519";
+        key_type_len = 19;
         break;
     case LIBSSH2_KNOWNHOST_KEY_UNKNOWN:
         key_type_name = node->key_type_name;

@@ -54,6 +54,11 @@
 #define LIBSSH2_MLKEM 0
 #endif
 
+#ifdef LIBSSH2_NO_MLDSA
+#undef LIBSSH2_MLDSA
+#define LIBSSH2_MLDSA 0
+#endif
+
 #ifdef LIBSSH2_NO_AES_CTR
 #undef LIBSSH2_AES_CTR
 #define LIBSSH2_AES_CTR 0

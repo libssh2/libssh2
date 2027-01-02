@@ -112,6 +112,9 @@ static char const *skip_hostkey[] = {
 #if !LIBSSH2_ED25519
     "ssh-ed25519-cert-v01@openssh.com",
 #endif
+#if !(LIBSSH2_MLDSA && LIBSSH2_ED25519)
+    "ssh-mldsa44-ed25519-cert",
+#endif
     NULL
 };
 
@@ -218,6 +221,7 @@ LIBSSH2_SESSION *start_session_fixture(int *skipped, int *err)
     if(!hostkey)
         hostkey =
             "ssh-ed25519,"
+            "ssh-mldsa44-ed25519,"
             "ecdsa-sha2-nistp521,"
             "ecdsa-sha2-nistp384,"
             "ecdsa-sha2-nistp256,"
