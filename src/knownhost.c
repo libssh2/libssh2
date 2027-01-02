@@ -51,6 +51,7 @@ struct known_host {
     char *comment;       /* the (allocated) optional comment text, may be
                             NULL */
     size_t comment_len;  /* the size of comment */
+    int revoked;         /* set for @revoked entries */
 
     /* this is the struct we expose externally */
     struct libssh2_knownhost external;
@@ -123,7 +124,7 @@ static struct libssh2_knownhost *knownhost_to_external(struct known_host *node)
 
 #define KNOWNHOST_MAX_LEN  (1024 * 1024)
 
-static int knownhost_add(LIBSSH2_KNOWNHOSTS *hosts,
+static int knownhost_add(LIBSSH2_KNOWNHOSTS *hosts, int revoked,
                          const char *host, const char *salt,
                          const char *key_type_name, size_t key_type_len,
                          const char *key, size_t keylen,
@@ -162,6 +163,7 @@ static int knownhost_add(LIBSSH2_KNOWNHOSTS *hosts,
                         "Unable to allocate memory for known host entry");
 
     entry->typemask = typemask;
+    entry->revoked = revoked;
 
     switch(entry->typemask & LIBSSH2_KNOWNHOST_TYPE_MASK) {
     case LIBSSH2_KNOWNHOST_TYPE_PLAIN:
@@ -323,7 +325,7 @@ int libssh2_knownhost_add(LIBSSH2_KNOWNHOSTS *hosts,
                           const char *key, size_t keylen,
                           int typemask, struct libssh2_knownhost **store)
 {
-    return knownhost_add(hosts, host, salt, NULL, 0, key, keylen, NULL,
+    return knownhost_add(hosts, 0, host, salt, NULL, 0, key, keylen, NULL,
                          0, typemask, store);
 }
 #endif
@@ -355,7 +357,7 @@ int libssh2_knownhost_addc(LIBSSH2_KNOWNHOSTS *hosts,
                            const char *comment, size_t commentlen,
                            int typemask, struct libssh2_knownhost **store)
 {
-    return knownhost_add(hosts, host, salt, NULL, 0, key, keylen,
+    return knownhost_add(hosts, 0, host, salt, NULL, 0, key, keylen,
                          comment, commentlen, typemask, store);
 }
 
@@ -574,6 +576,39 @@ static int knownhost_plain_match(const char *host, const char *known)
     return !memcmp(host_binary, known_binary, sizeof(host_binary));
 }
 
+/* Match a host name against an OpenSSH host pattern with * and ?
+   wildcards. Used for @revoked entries, which commonly use * to
+   revoke a key for every host. */
+static int knownhost_pattern_match(const char *host, const char *pattern)
+{
+    const char *h = host;
+    const char *p = pattern;
+    const char *star = NULL;
+    const char *retry = NULL;
+
+    if(!strchr(pattern, '*') && !strchr(pattern, '?'))
+        return 0;
+    while(*h) {
+        if(*p == '?' || *p == *h) {
+            h++;
+            p++;
+        }
+        else if(*p == '*') {
+            star = p++;
+            retry = h;
+        }
+        else if(star) {
+            p = star + 1;
+            h = ++retry;
+        }
+        else
+            return 0;
+    }
+    while(*p == '*')
+        p++;
+    return *p == '\0';
+}
+
 static int knownhost_check(LIBSSH2_KNOWNHOSTS *hosts,
                            const char *hostp, int port,
                            const char *key, size_t keylen,
@@ -582,6 +617,8 @@ static int knownhost_check(LIBSSH2_KNOWNHOSTS *hosts,
 {
     struct known_host *node;
     struct known_host *badkey = NULL;
+    struct known_host *matched = NULL;
+    struct known_host *revoked = NULL;
     int type = typemask & LIBSSH2_KNOWNHOST_TYPE_MASK;
     char *keyalloc = NULL;
     int rc = LIBSSH2_KNOWNHOST_CHECK_NOTFOUND;
@@ -649,6 +686,9 @@ static int knownhost_check(LIBSSH2_KNOWNHOSTS *hosts,
             case LIBSSH2_KNOWNHOST_TYPE_PLAIN:
                 if(type == LIBSSH2_KNOWNHOST_TYPE_PLAIN)
                     match = knownhost_plain_match(host, node->name);
+                if(!match && node->revoked)
+                    match =
+                        knownhost_pattern_match(host, node->name);
                 break;
             case LIBSSH2_KNOWNHOST_TYPE_CUSTOM:
                 if(type == LIBSSH2_KNOWNHOST_TYPE_CUSTOM)
@@ -699,18 +739,23 @@ static int knownhost_check(LIBSSH2_KNOWNHOSTS *hosts,
                     /* hostname and key type match, now compare the keys */
                     if(keylen == strlen(node->key) &&
                        !memcmp(key, node->key, keylen)) {
-                        /* they match! */
-                        if(store)
-                            *store = knownhost_to_external(node);
-                        badkey = NULL;
-                        rc = LIBSSH2_KNOWNHOST_CHECK_MATCH;
-                        break;
+                        /* they match! Keep scanning: a @revoked entry
+                           for this key may appear before or after a
+                           plain entry, and it must win over a plain
+                           match. */
+                            badkey = NULL;
+                        if(node->revoked) {
+                            if(!revoked)
+                                revoked = node;
+                        }
+                        else if(!matched)
+                            matched = node;
                     }
                     else {
                         /* remember the first node that had a host match but a
                            failed key match since we continue our search from
                            here */
-                        if(!badkey)
+                        if(!node->revoked && !badkey)
                             badkey = node;
                     }
                 }
@@ -719,9 +764,21 @@ static int knownhost_check(LIBSSH2_KNOWNHOSTS *hosts,
             node = ssh2_list_next(&node->node);
         }
         host = hostp;
-    } while(!match && --numcheck);
+    } while(--numcheck);
 
-    if(badkey) {
+    if(revoked) {
+        /* revoked key: never trust it, even if a plain entry
+           for the same host and key also matches */
+        if(store)
+            *store = knownhost_to_external(revoked);
+        rc = LIBSSH2_KNOWNHOST_CHECK_MISMATCH;
+    }
+    else if(matched) {
+        if(store)
+            *store = knownhost_to_external(matched);
+        rc = LIBSSH2_KNOWNHOST_CHECK_MATCH;
+    }
+    else if(badkey) {
         /* key mismatch */
         if(store)
             *store = knownhost_to_external(badkey);
@@ -844,6 +901,7 @@ void libssh2_knownhost_free(LIBSSH2_KNOWNHOSTS *hosts)
  * key
  */
 static int knownhost_line_legacy(LIBSSH2_KNOWNHOSTS *hosts,
+                                 int revoked,
                                  const char *host, size_t hostlen,
                                  const char *key_type_name,
                                  size_t key_type_len,
@@ -880,7 +938,7 @@ static int knownhost_line_legacy(LIBSSH2_KNOWNHOSTS *hosts,
             memcpy(hostbuf, name, namelen);
             hostbuf[namelen] = '\0';
 
-            rc = knownhost_add(hosts, hostbuf, NULL,
+            rc = knownhost_add(hosts, revoked, hostbuf, NULL,
                                key_type_name, key_type_len,
                                key, keylen,
                                comment, commentlen,
@@ -901,6 +959,7 @@ static int knownhost_line_legacy(LIBSSH2_KNOWNHOSTS *hosts,
 
 /* |1|[salt]|[hash] */
 static int knownhost_line_hashed(LIBSSH2_KNOWNHOSTS *hosts,
+                                 int revoked,
                                  const char *host, size_t hostlen,
                                  const char *key_type_name,
                                  size_t key_type_len,
@@ -946,7 +1005,7 @@ static int knownhost_line_hashed(LIBSSH2_KNOWNHOSTS *hosts,
         memcpy(hostbuf, host, hostlen);
         hostbuf[hostlen] = '\0';
 
-        return knownhost_add(hosts, hostbuf, salt,
+        return knownhost_add(hosts, revoked, hostbuf, salt,
                              key_type_name, key_type_len,
                              key, keylen,
                              comment, commentlen,
@@ -962,7 +1021,7 @@ static int knownhost_line_hashed(LIBSSH2_KNOWNHOSTS *hosts,
  *
  * The function assumes new-lines have already been removed from the arguments.
  */
-static int knownhost_line(LIBSSH2_KNOWNHOSTS *hosts,
+static int knownhost_line(LIBSSH2_KNOWNHOSTS *hosts, int revoked,
                           const char *host, size_t hostlen,
                           const char *key, size_t keylen)
 {
@@ -1062,12 +1121,14 @@ static int knownhost_line(LIBSSH2_KNOWNHOSTS *hosts,
     if(hostlen < 3 || memcmp(host, "|1|", 3))
         /* old style plain text: [name]([,][name])*
            for simplicity, we add them as separate hosts with the same key */
-        return knownhost_line_legacy(hosts, host, hostlen, key_type_name,
+        return knownhost_line_legacy(hosts, revoked, host,
+                                     hostlen, key_type_name,
                                      key_type_len, key, keylen, key_type,
                                      comment, commentlen);
     else
         /* |1|[salt]|[hash] */
-        return knownhost_line_hashed(hosts, host, hostlen, key_type_name,
+        return knownhost_line_hashed(hosts, revoked, host,
+                                     hostlen, key_type_name,
                                      key_type_len, key, keylen, key_type,
                                      comment, commentlen);
 }
@@ -1106,6 +1167,7 @@ int libssh2_knownhost_readline(LIBSSH2_KNOWNHOSTS *hosts,
     const char *keyp;
     size_t hostlen;
     size_t keylen;
+    int revoked = 0;
     int rc;
 
     if(!hosts || !line)
@@ -1128,6 +1190,28 @@ int libssh2_knownhost_readline(LIBSSH2_KNOWNHOSTS *hosts,
 
     if(!len || !*cp || *cp == '#' || *cp == '\n')
         return LIBSSH2_ERROR_NONE; /* comment or empty line */
+
+    /* A @cert-authority key is not a plain host key and libssh2
+       does not verify host certificates, so skip such lines instead
+       of trusting the CA key as a host key. */
+    if(len > 15 && !strncmp(cp, "@cert-authority", 15) &&
+       (cp[15] == ' ' || cp[15] == '\t'))
+        return LIBSSH2_ERROR_NONE;
+
+    if(len > 8 && !strncmp(cp, "@revoked", 8) &&
+       (cp[8] == ' ' || cp[8] == '\t')) {
+        revoked = 1;
+        cp += 8;
+        len -= 8;
+        while(len && (*cp == ' ' || *cp == '\t')) {
+            cp++;
+            len--;
+        }
+        if(!len || !*cp || *cp == '\n')
+            return ssh2_err(hosts->session,
+                            LIBSSH2_ERROR_METHOD_NOT_SUPPORTED,
+                            "Failed to parse known_hosts line");
+    }
 
     hostp = cp; /* the host part starts here */
 
@@ -1161,7 +1245,7 @@ int libssh2_knownhost_readline(LIBSSH2_KNOWNHOSTS *hosts,
     keylen = cp - keyp;
 
     /* deal with this one host+key line */
-    rc = knownhost_line(hosts, hostp, hostlen, keyp, keylen);
+    rc = knownhost_line(hosts, revoked, hostp, hostlen, keyp, keylen);
     if(rc)
         return rc; /* failed */
 
@@ -1223,6 +1307,7 @@ static int knownhost_writeline(LIBSSH2_KNOWNHOSTS *hosts,
 
     const char *key_type_name;
     size_t key_type_len;
+    const char *marker = node->revoked ? "@revoked " : "";
 
     /* we only support this single file type for now, bail out on all other
        attempts */
@@ -1294,7 +1379,7 @@ static int knownhost_writeline(LIBSSH2_KNOWNHOSTS *hosts,
        anything to the buffer unless we are sure we can write everything to the
        buffer. */
 
-    required_size = strlen(node->key);
+    required_size = strlen(marker) + strlen(node->key);
 
     if(key_type_len)
         required_size += key_type_len + 1; /* ' ' = 1 */
@@ -1330,18 +1415,22 @@ static int knownhost_writeline(LIBSSH2_KNOWNHOSTS *hosts,
 
         if(required_size <= buflen) {
             if(node->comment && key_type_len)
-                ssh2_snprintf(buf, buflen, "|1|%s|%s %s %s %s\n", saltalloc,
+                ssh2_snprintf(buf, buflen, "%s|1|%s|%s %s %s %s\n",
+                             marker, saltalloc,
                               namealloc, key_type_name, node->key,
                               node->comment);
             else if(node->comment)
-                ssh2_snprintf(buf, buflen, "|1|%s|%s %s %s\n", saltalloc,
-                              namealloc, node->key, node->comment);
+                ssh2_snprintf(buf, buflen, "%s|1|%s|%s %s %s\n",
+                             marker, saltalloc,
+                             namealloc, node->key, node->comment);
             else if(key_type_len)
-                ssh2_snprintf(buf, buflen, "|1|%s|%s %s %s\n", saltalloc,
-                              namealloc, key_type_name, node->key);
+                ssh2_snprintf(buf, buflen, "%s|1|%s|%s %s %s\n",
+                             marker, saltalloc,
+                             namealloc, key_type_name, node->key);
             else
-                ssh2_snprintf(buf, buflen, "|1|%s|%s %s\n", saltalloc,
-                              namealloc, node->key);
+                ssh2_snprintf(buf, buflen, "%s|1|%s|%s %s\n",
+                             marker, saltalloc,
+                             namealloc, node->key);
         }
 
         SSH2_FREE(hosts->session, namealloc);
@@ -1353,16 +1442,20 @@ static int knownhost_writeline(LIBSSH2_KNOWNHOSTS *hosts,
 
         if(required_size <= buflen) {
             if(node->comment && key_type_len)
-                ssh2_snprintf(buf, buflen, "%s %s %s %s\n", node->name,
-                              key_type_name, node->key, node->comment);
+                ssh2_snprintf(buf, buflen, "%s%s %s %s %s\n",
+                              marker, node->name, key_type_name,
+                              node->key, node->comment);
             else if(node->comment)
-                ssh2_snprintf(buf, buflen, "%s %s %s\n", node->name, node->key,
+                ssh2_snprintf(buf, buflen, "%s%s %s %s\n", marker,
+                             node->name, node->key,
                               node->comment);
             else if(key_type_len)
-                ssh2_snprintf(buf, buflen, "%s %s %s\n", node->name,
-                              key_type_name, node->key);
+                ssh2_snprintf(buf, buflen, "%s%s %s %s\n", marker,
+                              node->name,
+                             key_type_name, node->key);
             else
-                ssh2_snprintf(buf, buflen, "%s %s\n", node->name, node->key);
+                ssh2_snprintf(buf, buflen, "%s%s %s\n", marker,
+                             node->name, node->key);
         }
     }
 

@@ -4,6 +4,7 @@
  */
 
 #include "runner.h"
+#include <string.h>
 
 static const char EXPECTED_RSA_HOSTKEY[] =
     "AAAAB3NzaC1yc2EAAAABIwAAAQEArrr/JuJmaZligyfS8vcNur+mWR2ddDQtVdhHzdKU"
@@ -21,6 +22,65 @@ static const char EXPECTED_ECDSA_HOSTKEY[] =
 static const char EXPECTED_ED25519_HOSTKEY[] =
     "AAAAC3NzaC1lZDI1NTE5AAAAIO7Dhx/ox7Xoi/sg2GrR7j2x5NxvTGKnMH3wifd6UPCx";
 
+/* Regression test: a @revoked entry must win over a plain entry for
+   the same key in either order, and a @cert-authority entry must not
+   be trusted as a plain host key. Line kinds: 0 = plain,
+   1 = @revoked, 2 = @cert-authority. */
+static int check_knownhost_markers(LIBSSH2_SESSION *session,
+                                   const char *hostkey, size_t len,
+                                   const char *key_type_name,
+                                   const char *key, int key_type)
+{
+    static const struct {
+        int lines[2];
+        int count;
+        int expected;
+    } cases[] = {
+        {{0, 0}, 1, LIBSSH2_KNOWNHOST_CHECK_MATCH},
+        {{0, 1}, 2, LIBSSH2_KNOWNHOST_CHECK_MISMATCH},
+        {{1, 0}, 2, LIBSSH2_KNOWNHOST_CHECK_MISMATCH},
+        {{2, 0}, 1, LIBSSH2_KNOWNHOST_CHECK_NOTFOUND}
+    };
+    unsigned int i;
+
+    for(i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        LIBSSH2_KNOWNHOSTS *knownhosts =
+            libssh2_knownhost_init(session);
+        int j;
+        int rc = 0;
+
+        if(!knownhosts)
+            return 1;
+        for(j = 0; j < cases[i].count; j++) {
+            char line[1024];
+            const char *prefix =
+                cases[i].lines[j] == 1 ? "@revoked * " :
+                cases[i].lines[j] == 2 ?
+                "@cert-authority *.example.com " : "example.com ";
+
+            snprintf(line, sizeof(line), "%s%s %s\n", prefix,
+                     key_type_name, key);
+            rc = libssh2_knownhost_readline(
+                knownhosts, line, strlen(line),
+                LIBSSH2_KNOWNHOST_FILE_OPENSSH);
+            if(rc)
+                break;
+        }
+        if(!rc)
+            rc = libssh2_knownhost_check(
+                     knownhosts, "example.com", hostkey, len,
+                     LIBSSH2_KNOWNHOST_TYPE_PLAIN | key_type,
+                     NULL) != cases[i].expected;
+        libssh2_knownhost_free(knownhosts);
+        if(rc) {
+            fprintf(stderr, "knownhost marker case %u failed\n",
+                    i);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int test(LIBSSH2_SESSION *session)
 {
     int rc;
@@ -30,6 +90,9 @@ int test(LIBSSH2_SESSION *session)
     char *expected_hostkey = NULL;
     const char *hostkey;
     const char *hostkey_str;
+    const char *key_type_name = NULL;
+    const char *expected_key = NULL;
+    int key_type = 0;
 
     hostkey = libssh2_session_hostkey(session, &len, &type);
     if(!hostkey) {
@@ -56,18 +119,31 @@ int test(LIBSSH2_SESSION *session)
         return 1;
     }
 
-    if(SSH2_IS_LITERAL(hostkey_str, len_str, "ssh-ed25519"))
+    if(SSH2_IS_LITERAL(hostkey_str, len_str, "ssh-ed25519")) {
+        key_type_name = "ssh-ed25519";
+        expected_key = EXPECTED_ED25519_HOSTKEY;
+        key_type = LIBSSH2_KNOWNHOST_KEY_ED25519;
         rc = ssh2_base64_decode(session, &expected_hostkey, &expected_len,
                                 EXPECTED_ED25519_HOSTKEY,
                                 sizeof(EXPECTED_ED25519_HOSTKEY) - 1);
-    else if(SSH2_IS_LITERAL(hostkey_str, len_str, "ecdsa-sha2-nistp384"))
+    }
+    else if(SSH2_IS_LITERAL(hostkey_str, len_str,
+                            "ecdsa-sha2-nistp384")) {
+        key_type_name = "ecdsa-sha2-nistp384";
+        expected_key = EXPECTED_ECDSA_HOSTKEY;
+        key_type = LIBSSH2_KNOWNHOST_KEY_ECDSA_384;
         rc = ssh2_base64_decode(session, &expected_hostkey, &expected_len,
                                 EXPECTED_ECDSA_HOSTKEY,
                                 sizeof(EXPECTED_ECDSA_HOSTKEY) - 1);
-    else if(SSH2_IS_LITERAL(hostkey_str, len_str, "ssh-rsa"))
+    }
+    else if(SSH2_IS_LITERAL(hostkey_str, len_str, "ssh-rsa")) {
+        key_type_name = "ssh-rsa";
+        expected_key = EXPECTED_RSA_HOSTKEY;
+        key_type = LIBSSH2_KNOWNHOST_KEY_SSHRSA;
         rc = ssh2_base64_decode(session, &expected_hostkey, &expected_len,
                                 EXPECTED_RSA_HOSTKEY,
                                 sizeof(EXPECTED_RSA_HOSTKEY) - 1);
+    }
     else if(SSH2_IS_LITERAL(hostkey_str, len_str,
                             "ssh-ed25519-cert-v01@openssh.com")) {
         fprintf(stderr, "Signed host key: %.*s\n", (int)len_str, hostkey_str);
@@ -97,6 +173,8 @@ int test(LIBSSH2_SESSION *session)
         return 1;
     }
 
+    rc = check_knownhost_markers(session, hostkey, len, key_type_name,
+                                 expected_key, key_type);
     SSH2_FREE(session, expected_hostkey);
-    return 0;
+    return rc;
 }
