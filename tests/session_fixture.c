@@ -518,21 +518,30 @@ int test_auth_pubkey(LIBSSH2_SESSION *session, int flags,
     }
 
     if((flags & TEST_AUTH_FROMMEM) != 0) {
-        char *buffer = NULL;
-        size_t len = 0;
+        char *blob_pub = NULL;
+        size_t len_pub = 0;
+        char *blob_priv = NULL;
+        size_t len_priv = 0;
 
-        if(read_file(srcdir_path(fn_priv), &buffer, &len)) {
-            fprintf(stderr, "Reading key file failed.\n");
+        if(fn_pub && read_file(srcdir_path(fn_pub), &blob_pub, &len_pub)) {
+            fprintf(stderr, "Reading public key file failed.\n");
+            return 1;
+        }
+
+        if(read_file(srcdir_path(fn_priv), &blob_priv, &len_priv)) {
+            fprintf(stderr, "Reading private key file failed.\n");
             return 1;
         }
 
         rc = libssh2_userauth_publickey_frommemory(session,
                                                    username, strlen(username),
-                                                   NULL, 0,
-                                                   buffer, len,
+                                                   blob_pub, len_pub,
+                                                   blob_priv, len_priv,
                                                    NULL);
 
-        free(buffer);
+        if(blob_pub)
+            free(blob_pub);
+        free(blob_priv);
     }
     else
         rc = libssh2_userauth_publickey_fromfile_ex(session, username,
