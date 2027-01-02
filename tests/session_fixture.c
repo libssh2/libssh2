@@ -529,6 +529,8 @@ int test_auth_pubkey(LIBSSH2_SESSION *session, int flags,
         }
 
         if(read_file(srcdir_path(fn_priv), &blob_priv, &len_priv)) {
+            if(blob_pub)
+                free(blob_pub);
             fprintf(stderr, "Reading private key file failed.\n");
             return 1;
         }
