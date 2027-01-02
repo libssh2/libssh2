@@ -665,6 +665,98 @@ jobs:
           diff -u <(find libssh2-99.98.97/include -name '*.h' -printf '%f\n' | sort) <(find "$HOME"/temp/include        -name '*.h' -printf '%f\n' | sort)
           rm -rf libssh2-99.98.97
 
+  build_musl:
+    name: 'musl, ${{ matrix.build }} ${{ matrix.compiler }} ${{ matrix.crypto }}'
+    runs-on: ubuntu-latest
+    container: 'alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e'
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Alpine's wolfSSL package is not built with the OpenSSL compatibility option
+          - { compiler: gcc  , crypto: Libgcrypt, build: 'CM', install: 'libgcrypt-dev' }
+          - { compiler: clang, crypto: mbedTLS  , build: 'CM', install: 'mbedtls-dev' }
+          - { compiler: gcc  , crypto: OpenSSL  , build: 'CM', install: 'openssl-dev' }
+          - { compiler: clang, crypto: OpenSSL  , build: 'AM', install: 'openssl-dev' }
+    env:
+      CC: '${{ matrix.compiler }}'
+      MATRIX_BUILD: '${{ matrix.build }}'
+      MATRIX_CRYPTO: '${{ matrix.crypto }}'
+    steps:
+      - name: 'install packages'
+        timeout-minutes: 2
+        shell: sh
+        env:
+          INSTALL_PACKAGES: >-
+            ${{ matrix.build == 'CM' && 'cmake samurai' || 'autoconf automake libtool' }}
+            ${{ matrix.compiler == 'clang' && 'clang' || '' }}
+            ${{ matrix.install }}
+        run: apk add --no-cache bash build-base linux-headers openssh perl zlib-dev ${INSTALL_PACKAGES}
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: 'autoreconf'
+        if: ${{ matrix.build == 'AM' }}
+        run: autoreconf -fi
+
+      - name: 'configure'
+        run: |
+          if [ "${MATRIX_BUILD}" = 'CM' ]; then
+            cmake -B bld -G Ninja \
+              -DCMAKE_UNITY_BUILD=ON \
+              -DENABLE_WERROR=ON \
+              -DENABLE_DEBUG_LOGGING=ON \
+              -DRUN_DOCKER_TESTS=OFF \
+              -DCRYPTO_BACKEND="${MATRIX_CRYPTO}" \
+              -DENABLE_ZLIB_COMPRESSION=ON
+          else
+            mkdir bld && cd bld
+            ../configure --enable-option-checking=fatal --enable-werror --enable-debug \
+              --disable-docker-tests \
+              --disable-dependency-tracking --disable-examples-build \
+              --with-crypto="${MATRIX_CRYPTO,,}" --with-libz
+          fi
+
+      - name: 'configure log'
+        if: ${{ !cancelled() }}
+        run: cat bld/config.log bld/CMakeFiles/CMakeConfigureLog.yaml 2>/dev/null || true
+
+      - name: 'libssh2_config.h'
+        run: echo '::group::raw'; cat bld/src/libssh2_config.h || true; echo '::endgroup::'; grep -F '#define' bld/src/libssh2_config.h | sort || true
+
+      - name: 'build'
+        run: |
+          if [ "${MATRIX_BUILD}" = 'CM' ]; then
+            cmake --build bld --verbose
+          else
+            make -C bld V=1
+          fi
+
+      - name: 'tests'
+        timeout-minutes: 5
+        env:
+          USER: root  # not set in containers, sshd tests need it to log in
+        run: |
+          if [ "${MATRIX_BUILD}" = 'CM' ]; then
+            ctest --test-dir bld -VV --output-on-failure
+          else
+            make -C bld check V=1 || { cat bld/tests/*.log; false; }
+          fi
+
+      - name: 'build examples'
+        run: |
+          if [ "${MATRIX_BUILD}" = 'CM' ]; then
+            cmake --build bld --target libssh2-examples-build
+          else
+            make -C bld examples
+          fi
+
   build_linux_cross_mingw64:
     name: "linux -> mingw-w64, ${{ matrix.build }} ${{ matrix.compiler }}"
     runs-on: ubuntu-26.04-arm
